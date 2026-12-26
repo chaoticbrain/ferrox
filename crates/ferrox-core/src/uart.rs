@@ -47,6 +47,8 @@ pub const BAUD_IDX_DSM_NATIVE_125K_8N1: u8 = 7;
 pub const BAUD_IDX_CRSF_2M25: u8 = 8;
 pub const BAUD_IDX_CRSF_3M75: u8 = 9;
 pub const BAUD_IDX_CRSF_5M25: u8 = 10;
+/// Baud rate index for FrSky ISRM / ACCESS PXX2 high-speed serial (450,000 baud 8N1).
+pub const BAUD_IDX_PXX2_450K_8N1: u8 = 11;
 
 /// Maximum selectable CRSF menu baud index (`ModelConfig::crsf_baud`) for the active board and route.
 ///
@@ -116,6 +118,7 @@ pub const fn baud_hz_for_route_idx(baud_idx: u8) -> u32 {
         8 => 2_250_000,
         9 => 3_750_000,
         10 => 5_250_000,
+        11 => 450_000, // FrSky ISRM PXX2 8N1
         _ => 400_000,
     }
 }
@@ -133,6 +136,7 @@ pub const fn baud_short_label(baud_idx: u8) -> &'static str {
         8 => "2.25M",
         9 => "3.75M",
         10 => "5.25M",
+        11 => "450k",
         _ => "400k",
     }
 }
@@ -176,6 +180,7 @@ pub const fn route_brr_for_clock(pclk_hz: u32, baud_idx: u8) -> (u16, bool) {
         8 => compute_usart_brr(pclk_hz, 2_250_000),
         9 => compute_usart_brr(pclk_hz, 3_750_000),
         10 => compute_usart_brr(pclk_hz, 5_250_000),
+        11 => compute_usart_brr(pclk_hz, 450_000),
         _ => compute_usart_brr(pclk_hz, 400_000),
     }
 }
@@ -225,6 +230,17 @@ pub const fn resolve_serial_route(
             tx_inverted: external_bay,
         },
         RfProtocol::Dsm => resolve_dsm_route(external_bay, false),
+        RfProtocol::Pxx2 => SerialRouteConfig {
+            external_bay,
+            baud_idx: BAUD_IDX_PXX2_450K_8N1,
+            framing: SerialFraming::Format8N1,
+            duplex: if external_bay {
+                SerialDuplex::HalfDuplexSport
+            } else {
+                SerialDuplex::FullDuplex
+            },
+            tx_inverted: false,
+        },
         RfProtocol::Crsf | RfProtocol::Afhds2a => {
             let clamped = clamp_crsf_baud_idx(crsf_baud_idx, external_bay, crsf_half_duplex);
             SerialRouteConfig {
@@ -679,13 +695,29 @@ mod tests {
         assert!(native_dsm_ext.tx_inverted);
         assert_eq!(get_brr_for_baud(BAUD_IDX_DSM_NATIVE_125K_8N1), 384);
 
-        // High-speed CRSF menu indices (5..=7) must never collide with MPM/DSM route indices (5..=7)
+        // High-speed CRSF menu indices (5..=7) must never collide with MPM/DSM/PXX2 route indices
         assert_eq!(crsf_menu_to_route_baud_idx(CRSF_BAUD_2M25), BAUD_IDX_CRSF_2M25);
         assert_eq!(crsf_menu_to_route_baud_idx(CRSF_BAUD_3M75), BAUD_IDX_CRSF_3M75);
         assert_eq!(crsf_menu_to_route_baud_idx(CRSF_BAUD_5M25), BAUD_IDX_CRSF_5M25);
         assert_ne!(BAUD_IDX_CRSF_2M25, BAUD_IDX_MULTI_100K_8E2);
         assert_ne!(BAUD_IDX_CRSF_3M75, BAUD_IDX_DSM_SAT_115K_8N1);
         assert_ne!(BAUD_IDX_CRSF_5M25, BAUD_IDX_DSM_NATIVE_125K_8N1);
+        assert_ne!(BAUD_IDX_PXX2_450K_8N1, BAUD_IDX_CRSF_2M25);
+        assert_ne!(BAUD_IDX_PXX2_450K_8N1, BAUD_IDX_CRSF_3M75);
+        assert_ne!(BAUD_IDX_PXX2_450K_8N1, BAUD_IDX_CRSF_5M25);
+
+        // FrSky Internal ISRM PXX2 -> 450,000 baud 8N1 Full-Duplex (internal) / Half-Duplex S.Port (external)
+        let int_pxx2 = resolve_serial_route(RfProtocol::Pxx2, false, false, 2);
+        assert_eq!(int_pxx2.baud_idx, BAUD_IDX_PXX2_450K_8N1);
+        assert_eq!(int_pxx2.framing, SerialFraming::Format8N1);
+        assert_eq!(int_pxx2.duplex, SerialDuplex::FullDuplex);
+        assert!(!int_pxx2.tx_inverted);
+
+        let ext_pxx2 = resolve_serial_route(RfProtocol::Pxx2, true, false, 2);
+        assert_eq!(ext_pxx2.baud_idx, BAUD_IDX_PXX2_450K_8N1);
+        assert_eq!(ext_pxx2.framing, SerialFraming::Format8N1);
+        assert_eq!(ext_pxx2.duplex, SerialDuplex::HalfDuplexSport);
+        assert!(!ext_pxx2.tx_inverted);
 
         // Route ceiling clamping: corrupted baud falls back to 420k (2); valid high baud clamps to ceiling
         assert_eq!(clamp_crsf_baud_idx(99, false, false), CRSF_BAUD_420K);
@@ -712,6 +744,7 @@ mod tests {
             BAUD_IDX_CRSF_2M25,
             BAUD_IDX_CRSF_3M75,
             BAUD_IDX_CRSF_5M25,
+            BAUD_IDX_PXX2_450K_8N1,
         ];
 
         for &pclk in &clocks {
@@ -754,6 +787,7 @@ mod tests {
         assert_eq!(compute_usart_brr(42_000_000, 5_250_000), (0x10, true));
         // STM32F4 APB2 (84 MHz: USART1 / USART6)
         assert_eq!(compute_usart_brr(84_000_000, 400_000), (210, false));
+        assert_eq!(compute_usart_brr(84_000_000, 450_000), (187, false));
         assert_eq!(compute_usart_brr(84_000_000, 1_870_000), (45, false));
         assert_eq!(compute_usart_brr(84_000_000, 2_250_000), (37, false));
         assert_eq!(compute_usart_brr(84_000_000, 3_750_000), (22, false));
@@ -769,6 +803,7 @@ mod tests {
                 short
             );
         }
+        assert_eq!(baud_short_label(BAUD_IDX_PXX2_450K_8N1), "450k");
     }
 
     #[test]
