@@ -285,12 +285,17 @@ impl<H: Qx7HalDescriptor> Stm32f4SerialPort<H> {
         }
 
         let baud = baud_rate.clamp(9_600, 2_000_000);
+<<<<<<< HEAD
         let (brr_apb2, over8_apb2) = ferrox_core::uart::compute_usart_brr(84_000_000, baud);
         let (brr_apb1, over8_apb1) = ferrox_core::uart::compute_usart_brr(42_000_000, baud);
         let over8_apb2_bit = if over8_apb2 { 1u32 << 15 } else { 0u32 };
         let over8_apb1_bit = if over8_apb1 { 1u32 << 15 } else { 0u32 };
         let brr_apb2 = brr_apb2 as u32;
         let brr_apb1 = brr_apb1 as u32;
+=======
+        let brr_apb2 = ((crate::chip::APB2_HZ + baud / 2) / baud).clamp(16, 0xFFFF);
+        let brr_apb1 = ((crate::chip::APB1_HZ + baud / 2) / baud).clamp(16, 0xFFFF);
+>>>>>>> c7568b7 (feat(stm32f205): add STM32F205 120MHz HAL and legacy targets (X9D+, QX7, TX12, T12, T-Lite))
         let (cr1_extra, cr2_extra) = Self::framing_cr_bits(framing);
 
         let mode = if !external_bay {
@@ -441,11 +446,14 @@ impl<H: Qx7HalDescriptor> Stm32f4SerialPort<H> {
             return;
         }
 
-        // APB2 = 84 MHz (USART1, USART6); APB1 = 42 MHz (USART2, USART3).
-        // Uses OVER8=0 whenever N>=16, and OVER8=1 with BRR[3]=0 for APB1 rates > 2.625 Mbaud
-        // (3.75M -> 0x13, 5.25M -> 0x10 exact) per RM0090 §30.3.4.
-        let (brr_apb2, over8_apb2) = ferrox_core::uart::route_brr_for_clock(84_000_000, cfg.baud_idx);
-        let (brr_apb1, over8_apb1) = ferrox_core::uart::route_brr_for_clock(42_000_000, cfg.baud_idx);
+        // APB2 = 60 MHz F205 / 84 MHz F407 (USART1, USART6);
+        // APB1 = 30 MHz F205 / 42 MHz F407 (USART2, USART3).
+        // Uses OVER8=0 whenever N>=16, and OVER8=1 with BRR[3]=0 for high rates
+        // (e.g. F407 APB1 3.75M -> 0x13, 5.25M -> 0x10; F205 APB1 3.75M -> 0x10) per RM0090/RM0033.
+        let (brr_apb2, over8_apb2) =
+            ferrox_core::uart::route_brr_for_clock(crate::chip::APB2_HZ, cfg.baud_idx);
+        let (brr_apb1, over8_apb1) =
+            ferrox_core::uart::route_brr_for_clock(crate::chip::APB1_HZ, cfg.baud_idx);
         let over8_apb2_bit = if over8_apb2 { 1u32 << 15 } else { 0u32 };
         let over8_apb1_bit = if over8_apb1 { 1u32 << 15 } else { 0u32 };
         let brr_apb2 = brr_apb2 as u32;
@@ -563,12 +571,12 @@ impl<H: Qx7HalDescriptor> Stm32f4SerialPort<H> {
                     if use_tim8 {
                         Self::set_pc6_af(3); // AF3 = TIM8_CH1 (no-op on Tim8Ch1nPa7)
 
-                        // TIM8 clock = 168 MHz (2 * APB2 84 MHz, RM0090 §7.2)
+                        // TIM8 clock = TIM_APB2_HZ (120 MHz F205 / 168 MHz F407)
                         let psc: u32 = match cfg.baud_idx {
-                            5 => 104, // 168 MHz / 105 = 1.6 MHz -> 16 ticks = exact 100,000 baud
-                            6 => 90,  // 168 MHz / 91 = 1.846 MHz -> 16 ticks = 115,385 baud (+0.16%)
-                            7 => 83,  // 168 MHz / 84 = 2.0 MHz -> 16 ticks = exact 125,000 baud
-                            _ => 104,
+                            5 => (crate::chip::TIM_APB2_HZ / 1_600_000) - 1, // 16x 100,000 baud (74 F205 / 104 F407, 0.00% err)
+                            6 => ((crate::chip::TIM_APB2_HZ + 921_600) / 1_843_200) - 1, // 16x 115,200 baud (64 F205 / 90 F407)
+                            7 => (crate::chip::TIM_APB2_HZ / 2_000_000) - 1, // 16x 125,000 baud (59 F205 / 83 F407, 0.00% err)
+                            _ => (crate::chip::TIM_APB2_HZ / 1_600_000) - 1,
                         };
                         tim8.cr1.write(|w| w.bits(0));
                         tim8.psc.write(|w| w.bits(psc));

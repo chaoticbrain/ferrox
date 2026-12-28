@@ -200,7 +200,7 @@ impl<H: Qx7HalDescriptor> SpiSdCard<H> {
             unsafe {
                 (&*pac::IWDG::ptr()).kr.write(|w| w.bits(0xAAAA));
             }
-            cortex_m::asm::delay(168_000); // 1 ms delay
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_MS); // 1 ms delay
         }
 
         if !initialized {

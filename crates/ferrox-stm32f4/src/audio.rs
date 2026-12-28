@@ -12,6 +12,16 @@ use stm32f4::stm32f407 as pac;
 const BUF_LEN: usize = 2048;
 const DAC_MIDPOINT: u16 = 2048;
 
+/// Only RadioMaster / Jumper boards wire `PE12` to an active-HIGH amplifier mute pin;
+/// FrSky boards (`X9D+`, `Q X7`, `X9E`) do not (and pre-'19 `X9D+` uses `PE12` as `KEY_ENTER`).
+const HAS_AUDIO_MUTE_PE12: bool = !cfg!(any(
+    feature = "board-x9dp-f2",
+    feature = "board-qx7-f2",
+    feature = "board-x9d",
+    feature = "board-x9e",
+    feature = "board-qx7"
+));
+
 /// Keep `PE12` (`AUDIO_MUTE`) unmuted for 1000 ms after the last tone/clip ends so
 /// consecutive clicks, trim steps, melody notes, and vario pulses never re-trigger
 /// external amplifier shutdown/wake-up clipping.
@@ -107,11 +117,15 @@ pub(crate) unsafe fn init_dac1_hw() {
     let _ = rcc.ahb1enr.read().bits();
     let _ = rcc.apb1enr.read().bits();
 
-    // Ensure PE12 (AUDIO_MUTE) is output HIGH (muted)
-    gpioe
-        .moder
-        .modify(|r, w| w.bits((r.bits() & !(0x03 << 24)) | (0x01 << 24)));
-    gpioe.bsrr.write(|w| w.bits(1 << 12));
+    // Ensure PE12 (AUDIO_MUTE) is output HIGH (muted) only on boards that wire PE12 to amp mute
+    if HAS_AUDIO_MUTE_PE12 {
+        gpioe
+            .moder
+            .modify(|r, w| w.bits((r.bits() & !(0x03 << 24)) | (0x01 << 24)));
+        gpioe.bsrr.write(|w| w.bits(1 << 12));
+    } else {
+        let _ = gpioe;
+    }
 
     // PA4 (AUDIO_OUT): Analog mode (0b11) for DAC_OUT1
     gpioa
@@ -191,7 +205,7 @@ pub(crate) unsafe fn stop_dac1_dma_keep_amp_warm() {
 #[inline]
 pub(crate) unsafe fn unmute_amp() {
     AMP_MUTE_COUNTDOWN_MS.store(0, Ordering::Relaxed);
-    if !AMP_UNMUTED.swap(true, Ordering::Relaxed) {
+    if !AMP_UNMUTED.swap(true, Ordering::Relaxed) && HAS_AUDIO_MUTE_PE12 {
         let gpioe = &*pac::GPIOE::ptr();
         gpioe.bsrr.write(|w| w.bits(1 << (12 + 16)));
         AMP_WARMUP_MS.store(AMP_WAKEUP_MS, Ordering::Relaxed);
@@ -220,8 +234,10 @@ pub(crate) unsafe fn tick_amp_power(elapsed_ms: u16, tone_playing: bool) {
     if AMP_UNMUTED.load(Ordering::Relaxed) {
         let rem = AMP_MUTE_COUNTDOWN_MS.load(Ordering::Relaxed);
         if rem <= elapsed_ms {
-            let gpioe = &*pac::GPIOE::ptr();
-            gpioe.bsrr.write(|w| w.bits(1 << 12)); // PE12 HIGH = muted
+            if HAS_AUDIO_MUTE_PE12 {
+                let gpioe = &*pac::GPIOE::ptr();
+                gpioe.bsrr.write(|w| w.bits(1 << 12)); // PE12 HIGH = muted
+            }
             AMP_UNMUTED.store(false, Ordering::Relaxed);
             AMP_MUTE_COUNTDOWN_MS.store(0, Ordering::Relaxed);
             AMP_WARMUP_MS.store(0, Ordering::Relaxed);
@@ -264,10 +280,10 @@ impl AudioOutput for Stm32f4AudioDriver {
             let ring_ptr = core::ptr::addr_of!(DMA_RING.0) as u32;
             start_dac1_circular_dma(ring_ptr, BUF_LEN as u32, 0b000); // TSEL1 = 000 (TIM6_TRGO)
 
-            // Configure TIM6 (APB1 timer clock = 84 MHz): MMS=010 (Update -> TRGO)
+            // Configure TIM6 (`TIM_APB1_HZ`: 60 MHz F205 / 84 MHz F407): MMS=010 (Update -> TRGO)
             tim6.cr1.write(|w| w.bits(0));
             tim6.psc.write(|w| w.bits(0));
-            let arr = (84_000_000u32 / sr).saturating_sub(1).max(1);
+            let arr = (crate::chip::TIM_APB1_HZ / sr).saturating_sub(1).max(1);
             tim6.arr.write(|w| w.bits(arr));
             tim6.cr2.write(|w| w.bits(0b010 << 4)); // MMS = Update
             tim6.egr.write(|w| w.bits(1));

@@ -13,6 +13,12 @@ rustflags = [
   "-C", "link-arg=-Tlink.x",
 ]
 
+[target.thumbv7m-none-eabi]
+runner = "probe-rs run --chip STM32F205RET6"
+rustflags = [
+  "-C", "link-arg=-Tlink.x",
+]
+
 [alias]
 build-i6s = "build --release -p ferrox-i6s --no-default-features"
 build-i6x = "build --release -p ferrox-i6x --no-default-features"
@@ -29,6 +35,11 @@ build-x9d = "build --release -p ferrox-f4 --no-default-features --features x9d,f
 build-x9e = "build --release -p ferrox-f4 --no-default-features --features x9e,full --target thumbv7em-none-eabihf"
 build-at9spro = "build --release -p ferrox-f4 --no-default-features --features at9spro,full --target thumbv7em-none-eabihf"
 build-gx12 = "build --release -p ferrox-f4 --no-default-features --features gx12,full --target thumbv7em-none-eabihf"
+build-x9dp-f2 = "build --release -p ferrox-f4 --no-default-features --features x9dp-f2,full --target thumbv7m-none-eabi"
+build-qx7-f2 = "build --release -p ferrox-f4 --no-default-features --features qx7-f2,full --target thumbv7m-none-eabi"
+build-tx12-f2 = "build --release -p ferrox-f4 --no-default-features --features tx12-f2,full --target thumbv7m-none-eabi"
+build-t12-f2 = "build --release -p ferrox-f4 --no-default-features --features t12-f2,full --target thumbv7m-none-eabi"
+build-tlite-f2 = "build --release -p ferrox-f4 --no-default-features --features tlite-f2,full --target thumbv7m-none-eabi"
 test-host-i6s = "test -p ferrox-core --features board-i6s --lib --target x86_64-unknown-linux-gnu -- --test-threads=1"
 test-host-i6x = "test -p ferrox-core --features board-i6x --lib --target x86_64-unknown-linux-gnu -- --test-threads=1"
 test-host-pocket = "test -p ferrox-core --features board-pocket,full-f4 --lib --target x86_64-unknown-linux-gnu -- --test-threads=1"

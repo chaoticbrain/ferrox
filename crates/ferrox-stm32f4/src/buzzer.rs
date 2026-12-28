@@ -86,10 +86,10 @@ impl ToneOutput for DacToneBuzzer {
 
         let tim5 = unsafe { &*pac::TIM5::ptr() };
 
-        // APB1 timer clock for TIM5 is 84 MHz (SYSCLK 168 MHz / 4 * 2)
+        // APB1 timer clock for TIM5 (`TIM_APB1_HZ`: 60 MHz F205 / 84 MHz F407).
         // With 32 samples per wave cycle, sample frequency is freq_hz * 32.
         let target_rate = (freq_hz as u32).saturating_mul(SINE_SAMPLES as u32);
-        let arr = (84_000_000u32 / target_rate).saturating_sub(1).max(1);
+        let arr = (crate::chip::TIM_APB1_HZ / target_rate).saturating_sub(1).max(1);
 
         unsafe {
             if self.is_playing {

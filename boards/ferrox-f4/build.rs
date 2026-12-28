@@ -5,8 +5,35 @@ use std::path::PathBuf;
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let memory_x_content = if env::var("CARGO_FEATURE_EDGETX_BOOTLOADER").is_ok() {
-        r#"/* Memory map for RadioMaster Pocket (STM32F407VET6) under EdgeTX SD Bootloader */
+    let is_f205 = env::var("CARGO_FEATURE_MCU_F205").is_ok();
+    let is_edgetx_bl = env::var("CARGO_FEATURE_EDGETX_BOOTLOADER").is_ok();
+    let memory_x_content = match (is_f205, is_edgetx_bl) {
+        (true, true) => r#"/* Memory map for STM32F205xE (no CCM) under EdgeTX/OpenTX SD Bootloader */
+MEMORY
+{
+  /* 480 KB application flash offset by 32 KB bootloader at 0x08000000..0x08007FFF */
+  FLASH : ORIGIN = 0x08008000, LENGTH = 480K
+
+  /* 128 KB standard SRAM (SRAM1 112K + SRAM2 16K; STM32F205 has no CCM) */
+  RAM : ORIGIN = 0x20000000, LENGTH = 128K
+}
+
+_stack_start = ORIGIN(RAM) + LENGTH(RAM);
+_stext = ORIGIN(FLASH) + 0x200;
+"#,
+        (true, false) => r#"/* Memory map for STM32F205xE (no CCM) standalone DFU/SWD */
+MEMORY
+{
+  /* 512 KB internal flash */
+  FLASH : ORIGIN = 0x08000000, LENGTH = 512K
+
+  /* 128 KB standard SRAM (SRAM1 112K + SRAM2 16K; STM32F205 has no CCM) */
+  RAM : ORIGIN = 0x20000000, LENGTH = 128K
+}
+
+_stack_start = ORIGIN(RAM) + LENGTH(RAM);
+"#,
+        (false, true) => r#"/* Memory map for STM32F407VET6 under EdgeTX SD Bootloader */
 MEMORY
 {
   /* 480 KB application flash offset by 32 KB bootloader at 0x08000000..0x08007FFF */
@@ -21,9 +48,8 @@ MEMORY
 
 _stack_start = ORIGIN(RAM) + LENGTH(RAM);
 _stext = ORIGIN(FLASH) + 0x200;
-"#
-    } else {
-        r#"/* Memory map for RadioMaster Pocket (STM32F407VET6) standalone DFU/SWD */
+"#,
+        (false, false) => r#"/* Memory map for STM32F407VET6 standalone DFU/SWD */
 MEMORY
 {
   /* 512 KB internal flash */
@@ -37,7 +63,7 @@ MEMORY
 }
 
 _stack_start = ORIGIN(RAM) + LENGTH(RAM);
-"#
+"#,
     };
 
     File::create(out.join("memory.x"))
@@ -45,7 +71,7 @@ _stack_start = ORIGIN(RAM) + LENGTH(RAM);
         .write_all(memory_x_content.as_bytes())
         .unwrap();
 
-    if env::var("CARGO_FEATURE_EDGETX_BOOTLOADER").is_ok() {
+    if is_edgetx_bl {
         let fwversion_x = r#"SECTIONS
 {
   .fwversiondata : ALIGN(4)
@@ -64,4 +90,5 @@ _stack_start = ORIGIN(RAM) + LENGTH(RAM);
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_EDGETX_BOOTLOADER");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_MCU_F205");
 }

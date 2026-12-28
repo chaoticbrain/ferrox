@@ -11,7 +11,8 @@ STM32F4 target. Links the application at 0x08008000 and prepends the 32 KiB
 "Write Firmware" validator.
 
 Supported boards:
-  pocket, boxer, zorro, tx12, qx7, tprov2, t12, x9d, x9e, at9spro, gx12
+  STM32F407: pocket, boxer, zorro, tx12, qx7, tprov2, t12, x9d, x9e, at9spro, gx12
+  STM32F205: x9dp-f2, qx7-f2, tx12-f2, t12-f2, tlite-f2
 
 Example:
   ./tools/build-sd-bin.sh zorro
@@ -27,8 +28,12 @@ fi
 BOARD="$1"
 OUT_FILE="${2:-ferrox-${BOARD}-sd.bin}"
 
+TARGET="thumbv7em-none-eabihf"
 case "${BOARD}" in
     pocket|boxer|zorro|tx12|qx7|tprov2|t12|x9d|x9e|at9spro|gx12) ;;
+    x9dp-f2|qx7-f2|tx12-f2|t12-f2|tlite-f2)
+        TARGET="thumbv7m-none-eabi"
+        ;;
     *)
         echo "Error: unsupported board '${BOARD}'." >&2
         usage >&2
@@ -63,24 +68,24 @@ trap 'rm -rf "${TMP_DIR}"' EXIT
 APP_BIN="${TMP_DIR}/app.bin"
 PAD_BIN="${TMP_DIR}/pad32k.bin"
 
-echo "Building ferrox-${BOARD} (edgetx-bootloader @ 0x08008000)..."
+echo "Building ferrox-${BOARD} (${TARGET}, edgetx-bootloader @ 0x08008000)..."
 if [[ -n "${LLVM_OBJCOPY}" ]]; then
     cargo build \
         -p ferrox-f4 \
         --bin ferrox-f4 \
         --release \
-        --target thumbv7em-none-eabihf \
+        --target "${TARGET}" \
         --no-default-features \
         --features "${BOARD},full,edgetx-bootloader"
     "${LLVM_OBJCOPY}" -O binary \
-        "target/thumbv7em-none-eabihf/release/ferrox-f4" \
+        "target/${TARGET}/release/ferrox-f4" \
         "${APP_BIN}"
 else
     cargo objcopy \
         -p ferrox-f4 \
         --bin ferrox-f4 \
         --release \
-        --target thumbv7em-none-eabihf \
+        --target "${TARGET}" \
         --no-default-features \
         --features "${BOARD},full,edgetx-bootloader" \
         -- -O binary "${APP_BIN}"

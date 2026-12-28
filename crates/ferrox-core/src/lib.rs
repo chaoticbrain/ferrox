@@ -26,6 +26,7 @@ compile_error!(
     feature = "board-qx7",
     feature = "board-tprov2",
     feature = "board-t12",
+    feature = "board-tlite",
     feature = "board-x9d",
     feature = "board-x9e",
     feature = "board-at9spro",

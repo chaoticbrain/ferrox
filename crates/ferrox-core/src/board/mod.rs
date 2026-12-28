@@ -696,6 +696,7 @@ pub mod pocket;
 pub mod qx7;
 pub mod qx7_family;
 pub mod t12;
+pub mod tlite;
 pub mod tprov2;
 pub mod tx12;
 pub mod x9d;
@@ -711,6 +712,7 @@ pub use pocket::PocketSpec;
 pub use qx7::Qx7Spec;
 pub use qx7_family::{Qx7FamilyProfile, Qx7IdleState};
 pub use t12::T12Spec;
+pub use tlite::TLiteSpec;
 pub use tprov2::TProV2Spec;
 pub use tx12::Tx12Spec;
 pub use x9d::X9dSpec;
@@ -748,6 +750,9 @@ pub type ActiveBoard = TProV2Spec;
 #[cfg(feature = "board-t12")]
 pub type ActiveBoard = T12Spec;
 
+#[cfg(feature = "board-tlite")]
+pub type ActiveBoard = TLiteSpec;
+
 #[cfg(feature = "board-x9d")]
 pub type ActiveBoard = X9dSpec;
 
@@ -770,6 +775,7 @@ pub type ActiveBoard = Gx12Spec;
     feature = "board-qx7",
     feature = "board-tprov2",
     feature = "board-t12",
+    feature = "board-tlite",
     feature = "board-x9d",
     feature = "board-x9e",
     feature = "board-at9spro",

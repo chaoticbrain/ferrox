@@ -85,9 +85,9 @@ fn init_flysky_hall_uart4() {
         sync_pin.enable_clock_and_output(false);
         for _ in 0..8 {
             sync_pin.set_high();
-            cortex_m::asm::delay(168_000); // ~1 ms
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_MS); // ~1 ms
             sync_pin.set_low();
-            cortex_m::asm::delay(168_000);
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_MS);
         }
     }
 }
@@ -328,8 +328,11 @@ impl<H: Qx7HalDescriptor> AdcDriver for Stm32f4AdcDriver<H> {
                 } else {
                     let raw_rv = raw_dma[0].min(4095);
                     let raw_rh = raw_dma[1].min(4095);
-                    let raw_lv = raw_dma[2].min(4095);
-                    let raw_lh = raw_dma[3].min(4095);
+                    let (raw_lv, raw_lh) = if H::SWAP_LH_LV_ADC {
+                        (raw_dma[3].min(4095), raw_dma[2].min(4095))
+                    } else {
+                        (raw_dma[2].min(4095), raw_dma[3].min(4095))
+                    };
                     let raw_pb0 = raw_dma[4].min(4095);
                     let raw_pa6 = raw_dma[5].min(4095);
                     let raw_vbat = raw_dma[6].min(4095);
@@ -411,6 +414,6 @@ impl<H: Qx7HalDescriptor> AdcDriver for Stm32f4AdcDriver<H> {
     }
 
     fn wait_first_conversion(&mut self) {
-        cortex_m::asm::delay(168_000 * 5); // ~5ms
+        cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 5); // ~5ms
     }
 }

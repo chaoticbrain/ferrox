@@ -2,9 +2,9 @@
 
 use cortex_m_rt::exception;
 
-/// Initialize SysTick timer for 1 kHz (1.000 ms) ticks at 168 MHz core clock.
+/// Initialize SysTick timer for 1 kHz (1.000 ms) ticks at active SYSCLK (120 MHz F205 / 168 MHz F407).
 pub fn init() {
-    ferrox_core::time::init_systick(168_000_000);
+    ferrox_core::time::init_systick(crate::chip::SYSCLK_HZ);
 }
 
 /// Monotonic system uptime in milliseconds since boot.

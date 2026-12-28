@@ -121,7 +121,7 @@ impl<H: Qx7HalDescriptor> PocketEepromI2cBus<H> {
                 return true;
             }
             self.send_stop();
-            cortex_m::asm::delay(168_000); // 1ms delay between retries
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_MS); // 1ms delay between retries
         }
         false
     }
@@ -169,17 +169,28 @@ impl<H: Qx7HalDescriptor> PocketEepromI2cBus<H> {
 
             // Software reset I2C1
             i2c1.cr1.modify(|r, w| w.bits(r.bits() | (1 << 15)));
-            cortex_m::asm::delay(1680);
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_US * 10);
             i2c1.cr1.modify(|r, w| w.bits(r.bits() & !(1 << 15)));
 
-            // Configure I2C1: APB1 = 42 MHz
-            i2c1.cr2.write(|w| w.bits(42)); // 42 MHz
-                                            // Fast Mode (400 kHz), Duty = 0 (2:1): CCR = 42MHz / (3 * 400kHz) = 35
-            i2c1.ccr.write(|w| w.bits(0x8000 | 35));
-            // TRISE = (300ns * 42MHz) + 1 = 14
-            i2c1.trise.write(|w| w.bits(14));
+            // Configure I2C1: 400 kHz Fast Mode (30 MHz APB1 on F205, 42 MHz APB1 on F407)
+            i2c1.cr2.write(|w| w.bits(crate::chip::I2C_APB1_MHZ));
+            i2c1.ccr.write(|w| w.bits(0x8000 | crate::chip::I2C_CCR_400K));
+            i2c1.trise.write(|w| w.bits(crate::chip::I2C_TRISE_400K));
             // Enable peripheral
             i2c1.cr1.modify(|r, w| w.bits(r.bits() | 0x01));
+        }
+
+        // On classic X9D+ (pre-2019), initialize CAT5137 I2C digital volume pot (0x2E) so speaker audio is audible
+        if H::HAS_I2C_VOLUME_POT {
+            let _ = (|| -> Result<(), ()> {
+                self.wait_while_busy();
+                self.send_start()?;
+                self.send_addr(0x2E, false)?;
+                self.write_byte(0x00)?;
+                self.write_byte(112)?; // ~88% volume wiper (EdgeTX volume_i2c.cpp)
+                self.send_stop();
+                Ok(())
+            })();
         }
 
         self.poll_ack()
