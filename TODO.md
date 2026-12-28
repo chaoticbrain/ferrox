@@ -15,18 +15,20 @@ The single source of truth for post-`v1.0.0` features is GitHub Issue [#66 (v1.1
 ## Post-`v1.0.0` Roadmap Summary (Mirrors Issue #66)
 
 ### Wave 1: `v1.1.0` Schema-Free Additions
-- [ ] **Model Backup and Transfer (#56):** Export and import model memories via microSD, USB CLI, or Web Flasher (`feat/model-backup-transfer`).
-- [ ] **Telemetry and Dashboard Expansion (#52, #60, #61, #62):** Select individual Timers 1 to 4 in Telem Dash Setup, track session Min/Max per sensor, add a larger-font Flight View on `P4/5` with a configurable startup page, and expand Custom Telemetry beyond 4 slots (`feat/telem-dashboard-v11`).
-- [ ] **Voice Prompt Units and Audio Mixing (#43, #46, #52, #60):** Speak units and labels with telemetry numbers, add separate `Vario Vol`, and allow potentiometer master volume control (`feat/audio-voice-v11`).
-- [ ] **FlySky AFHDS v1:** Legacy 1-way AFHDS support on internal A7105 targets (`feat/rf-afhds-v1`).
-- [ ] **Dedicated F5J Flight Display:** Large-font countdown window timer, motor/flight timers, and automatic landing-bonus prompt on touchdown (`feat/f5j-flight-hud`).
+- [ ] **CRSF High Baud Rates (#74):** ExpressLRS / CRSF `2.25M` (STM32F0 `OVER8=0`), `3.75M` (STM32F4 external 1-wire S.Port), and `5.25M` (STM32F4 internal / external 2-wire DMA) with RM0090/RM0091 `OVER8` support, per-route ceilings, and synced `400k`/`1.87M` labels (`feat/crsf-high-bauds`). Merge before `#68` (`BAUD_IDX_PXX2_450K_8N1` -> `11`) and `#80` (cap F205 at `3.75M`).
+- [ ] **Model Backup and Transfer (#56, #78):** Export and import portable `FXM3`/`FXR3` model and radio memories via microSD, USB CLI, or Web Flasher (`feat/model-backup-transfer`).
+- [ ] **STM32F4 USB Mass Storage Mode (#79):** Expose microSD over USB MSC for `/SOUNDS/`, `/LOGS/`, `/MODELS/`, and third-party tooling interop (`feat/usb-msc`).
+- [ ] **Telemetry and Dashboard Expansion (#52, #60, #61, #62, #76):** Select individual Timers 1 to 4 in Telem Dash Setup, track session Min/Max per sensor, add a larger-font Flight View on `P4/5` with a configurable startup page, and expand Custom Telemetry beyond 4 slots (`feat/telem-dashboard-v11`).
+- [ ] **Voice Prompt Units and Audio Mixing (#43, #46, #52, #60, #75):** Speak units and labels with telemetry numbers, add separate `Vario Vol`, and allow potentiometer master volume control (`feat/audio-voice-v11`).
+- [ ] **FlySky AFHDS v1 (#73):** Legacy 1-way AFHDS support on internal A7105 targets (`feat/rf-afhds-v1`).
+- [ ] **Dedicated F5J Flight Display (#77):** Large-font countdown window timer, motor/flight timers, and automatic landing-bonus prompt on touchdown (`feat/f5j-flight-hud`).
 
 ### Wave 2: `v1.1.0` New Protocols and Optional RX Config Modules
 - [ ] **FrSky Internal ISRM (`PXX2`, #68):** Native `USART1` (`450,000` baud 8N1) support on STM32F4 FrSky ACCESS / 2019 radios (`Q X7 ACCESS`, `X9D+ 2019`). Phase 1: ACCESS and ACCST D16 channels, Register/Bind, Failsafe, S.Port telemetry. Phase 2: RX settings and FCC/LBT region readout (`feat/rf-isrm-pxx2`).
-- [ ] **Optional Receiver Config Modules (#65):** Feature-gated custom-build modules for FrSky ACCESS (`LuaPipe` `0x12`), FrSky SxR/SRx/Archer Plus gyro wizard (`0x30`/`0x31`/`0x32`), HoTT text-mode menu, and Futaba S.Bus2 tools.
+- [ ] **Optional Receiver Config Modules (#65, #71, #72):** Feature-gated custom-build modules for FrSky ACCESS (`LuaPipe` `0x12`), FrSky SxR/SRx/Archer Plus gyro wizard (`0x30`/`0x31`/`0x32`), HoTT text-mode menu (`feat/rx-config-modules`), and Futaba T-FHSS / S.Bus2 tools (`feat/rx-cfg-futaba-sbus2`).
 
 ### Wave 3: `v1.1.0` Storage Schema v4 Bundle (Single Migration)
-Bundle schema-expanding items so `SCHEMA_VERSION` increments once (`v3 -> v4` automatic migration):
+Bundle schema-expanding items so `SCHEMA_VERSION` increments once (`v3 -> v4` automatic migration; layout spec on `docs/wave3-schema-v4-spec`):
 - [ ] **Switch Actions (Special Functions, #46, #60):** 6 to 8 slot action screen for on-demand voice callouts, timer/vario actions, and overrides (`feat/switch-actions`).
 - [ ] **Opt-In Flight Modes (#57):** 3 to 4 switch-triggered flight modes with per-mode trim offsets, fade transitions, and a dashboard indicator (`feat/flight-modes`).
 - [ ] **Controls and Calibration Parity (#40):** Unrestricted `CH1..CH4` assignment outside `Freeform`, software latch mode for momentary switches, and a battery voltage calibration offset menu.
@@ -35,4 +37,4 @@ Bundle schema-expanding items so `SCHEMA_VERSION` increments once (`v3 -> v4` au
 - [ ] **Dedicated Trainer Screen and Wireless BT Trainer (#55, #64):** Dedicated Trainer menu and board-gated internal Bluetooth module support on Pocket, Boxer, and GX12.
 - [ ] **X9E Hardware Extras (#64):** Secondary top LCD and extra ADC3 sliders on Taranis X9E.
 - [ ] **Dynamic Telemetry Sensor Discovery (#61):** Evaluate lightweight sensor discovery and renaming for ELRS and MPM within STM32F0 RAM/Flash limits.
-- [ ] **STM32F205 Legacy EdgeTX Targets (`v1.2.0+`):** Port `ferrox-stm32f4` peripherals to `STM32F205` (Cortex-M3 @ 120 MHz, no FPU) for FrSky Q X7 ACCST, X9D/X9D+, X9 Lite/S, X-Lite, Jumper T-Lite, older Jumper T8/T12, and RadioMaster TX12 Mk1.
+- [ ] **STM32F205 Legacy EdgeTX Targets (`v1.2.0+`, #80):** Port `ferrox-stm32f4` peripherals to `STM32F205` (Cortex-M3 @ 120 MHz, no FPU) for FrSky Q X7 ACCST, X9D/X9D+, X9 Lite/S, X-Lite, Jumper T-Lite, older Jumper T8/T12, and RadioMaster TX12 Mk1 (`feat/stm32f205-targets`).
