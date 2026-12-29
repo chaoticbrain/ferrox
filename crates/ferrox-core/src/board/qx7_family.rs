@@ -68,6 +68,7 @@ pub struct Qx7IdleState {
     exit: KeyHold,
     prev_enc_up: bool,
     prev_enc_down: bool,
+    btn_nav_cooldown_ms: u16,
 }
 
 impl Default for Qx7IdleState {
@@ -90,6 +91,7 @@ impl Qx7IdleState {
             exit: KeyHold::new(),
             prev_enc_up: false,
             prev_enc_down: false,
+            btn_nav_cooldown_ms: 0,
         }
     }
 }
@@ -142,17 +144,31 @@ impl BoardIdleHook for Qx7IdleState {
         self.latched_keys |= keys;
 
         let up_raw = (keys & (1 << 9)) != 0;
-        let up_pressed = up_raw && !self.prev_enc_up;
+        let up_edge = up_raw && !self.prev_enc_up;
         self.prev_enc_up = up_raw;
 
         let down_raw = (keys & (1 << 8)) != 0;
-        let down_pressed = down_raw && !self.prev_enc_down;
+        let down_edge = down_raw && !self.prev_enc_down;
         self.prev_enc_down = down_raw;
+
+        // Debounce mechanical Up/Down buttons on button-only radios (e.g., T-Lite, T12, pre-'19 X9D+)
+        // so switch contact bounce cannot jump multiple dashboard pages on a single press.
+        let has_rotary = <crate::board::ActiveBoard as crate::board::BoardProfile>::HAS_ROTARY_ENCODER;
+        self.btn_nav_cooldown_ms = self.btn_nav_cooldown_ms.saturating_sub(dt_ms);
+        let nav_ready = has_rotary || self.btn_nav_cooldown_ms == 0;
+        let up_pressed = up_edge && nav_ready;
+        let down_pressed = down_edge && nav_ready;
 
         if !menu_active {
             if up_pressed {
+                if !has_rotary {
+                    self.btn_nav_cooldown_ms = 60;
+                }
                 dashboard.navigate(false, storage, buzzer);
             } else if down_pressed {
+                if !has_rotary {
+                    self.btn_nav_cooldown_ms = 60;
+                }
                 dashboard.navigate(true, storage, buzzer);
             }
         }
@@ -305,6 +321,7 @@ pub trait Qx7FamilyProfile: Copy + Clone + 'static {
     const ADAPTIVE_CH_NAMES: &'static [&'static str];
     const AUX_SOURCES: &'static [u8];
 
+    const HAS_ROTARY_ENCODER: bool = true;
     const DISPLAY_WIDTH: usize = 128;
     const DISPLAY_HEIGHT: usize = 64;
     const BAY_CONNECTOR: crate::board::BayConnectorKind = crate::board::BayConnectorKind::Jr5Pin;
@@ -347,7 +364,7 @@ macro_rules! impl_qx7_board_profile {
             const MAX_AUX_SRC: u8 = 14;
 
             const HAS_JOG_WHEELS: bool = false;
-            const HAS_ROTARY_ENCODER: bool = true;
+            const HAS_ROTARY_ENCODER: bool = <$spec as Qx7FamilyProfile>::HAS_ROTARY_ENCODER;
             const HAS_TOUCH: bool = false;
             const HAS_RGB_BACKLIGHT: bool = true;
             const HAS_REAR_AND_J4_SWITCHES: bool = false;

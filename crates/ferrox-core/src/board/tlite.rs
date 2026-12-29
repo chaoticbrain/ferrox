@@ -29,6 +29,7 @@ impl Qx7FamilyProfile for TLiteSpec {
     .as_bytes();
 
     const HAS_S2_POT: bool = false;
+    const HAS_ROTARY_ENCODER: bool = false;
     const DEFAULT_SA_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SB_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SC_MODE: AdcInputMode = AdcInputMode::TwoPos;
@@ -46,3 +47,13 @@ impl Qx7FamilyProfile for TLiteSpec {
 }
 
 impl_qx7_board_profile!(TLiteSpec);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tlite_is_button_only_no_rotary_encoder() {
+        assert!(!<TLiteSpec as BoardProfile>::HAS_ROTARY_ENCODER);
+    }
+}

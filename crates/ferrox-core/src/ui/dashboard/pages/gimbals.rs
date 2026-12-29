@@ -151,7 +151,8 @@ pub fn render_adaptive_layout(lcd: &mut St7567, state: &InputState, storage: &Ra
         crate::board::ActiveBoard::TOTAL_ADC_COUNT
     } else {
         6
-    };
+    }
+    .min(crate::board::ActiveBoard::ADAPTIVE_CH_NAMES.len());
     let mut sw_list: [(&str, crate::input::SwitchPos, bool, u8); 16] =
         [("", crate::input::SwitchPos::Up, false, 0); 16];
     let mut sw_count = 0usize;
