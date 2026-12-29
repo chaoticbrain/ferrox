@@ -23,6 +23,7 @@ pub const PXX2_START_STOP: u8 = 0x7E;
 pub const PXX2_FRAME_MAX_LEN: usize = 64;
 pub const PXX2_MAX_RX_PAYLOAD_LEN: usize = 40;
 pub const PXX2_FRAME_PERIOD_MS: u32 = 4;
+pub const PXX2_ACCST_FRAME_PERIOD_MS: u32 = 9;
 pub const PXX2_FAILSAFE_INTERVAL_FRAMES: u16 = 2500;
 
 pub const PXX2_TYPE_C_MODULE: u8 = 0x01;
@@ -56,6 +57,14 @@ pub const PXX2_RX_SETTINGS_FLAG1_FPORT: u8 = 1 << 3;
 pub const PXX2_RX_SETTINGS_FLAG1_TELEMETRY_25MW: u8 = 1 << 2;
 pub const PXX2_RX_SETTINGS_FLAG1_ENABLE_PWM_CH5_CH6: u8 = 1 << 1;
 pub const PXX2_RX_SETTINGS_FLAG1_FPORT2: u8 = 1 << 0;
+
+// Channel / port mapping special values (EdgeTX `pxx2.h`)
+pub const PXX2_CH_ENABLE_SPORT_PIN: u8 = 4;
+pub const PXX2_CH_ENABLE_SBUS_PIN: u8 = 5;
+pub const PXX2_CH_MAP_SPORT: u8 = 0x40;
+pub const PXX2_CH_MAP_SBUS_OUT: u8 = 0x80;
+pub const PXX2_CH_MAP_SBUS_IN: u8 = 0xA0;
+pub const PXX2_CH_MAP_FBUS: u8 = 0xC0;
 
 /// ISRM PXX2 sub-protocol modes (stored in `ModelConfig::rx_serial_proto` when `RfProtocol::Pxx2`).
 #[repr(u8)]
@@ -346,6 +355,7 @@ struct Pxx2State {
     hw_poll_idx: u8,
     hw_poll_countdown: u8,
     hw_initial_done: bool,
+    accst_prime_frames: u8,
     settings_retry_ms: u32,
     reg_step: RegisterStep,
     reg_rx_name: [u8; PXX2_LEN_RX_NAME],
@@ -380,6 +390,7 @@ impl Pxx2State {
             hw_poll_idx: PXX2_HW_INFO_TX_ID,
             hw_poll_countdown: 0,
             hw_initial_done: false,
+            accst_prime_frames: 0,
             settings_retry_ms: 0,
             reg_step: RegisterStep::Idle,
             reg_rx_name: [b' '; PXX2_LEN_RX_NAME],
@@ -412,6 +423,7 @@ impl Pxx2State {
         self.hw_poll_idx = PXX2_HW_INFO_TX_ID;
         self.hw_poll_countdown = 0;
         self.hw_initial_done = false;
+        self.accst_prime_frames = 0;
         self.settings_retry_ms = 0;
         self.reg_step = RegisterStep::Idle;
         self.bind_step = BindStep::Idle;
@@ -560,13 +572,19 @@ pub fn build_channels_frame(
 }
 
 /// Build an ACCST D16 / LR12 / D8 bind frame (`17` bytes total, matching `pxx2.cpp:setupAccstBindFrame`).
+///
+/// `d16_bind_opt` matches `mpm::d16_bind_opt_name`:
+/// - `0`: Ch1-8, Telemetry ON
+/// - `1`: Ch1-8, Telemetry OFF (`bit 0 = telem_off`)
+/// - `2`: Ch9-16, Telemetry ON (`bit 1 = higher_ch`)
+/// - `3`: Ch9-16, Telemetry OFF
 pub fn build_accst_bind_frame(
     d16_bind_opt: u8,
     rx_num: u8,
     out: &mut [u8; PXX2_FRAME_MAX_LEN],
 ) -> usize {
-    let higher_ch = u8::from((d16_bind_opt & 0x01) != 0);
-    let telem_off = u8::from((d16_bind_opt & 0x02) != 0);
+    let telem_off = u8::from((d16_bind_opt & 0x01) != 0);
+    let higher_ch = u8::from((d16_bind_opt & 0x02) != 0);
     let mut payload = [0u8; 11];
     payload[0] = 0x01; // DATA0
     // bytes 1..9: 8 zero bytes (unused RX name in ACCST mode)
@@ -688,8 +706,12 @@ pub fn select_access_bind_candidate(candidate_idx: u8) {
 pub fn set_accst_bind(active: bool) {
     unsafe {
         if active {
+            // Prime ISRM with 4 CHANNELS frames carrying `flag1 = (sub_proto << 4)` first so
+            // the RF module is definitely in ACCST D16 mode before PXX2_TYPE_ID_BIND starts.
+            STATE.accst_prime_frames = 4;
             STATE.mode = Pxx2Mode::BindAccst;
         } else if STATE.mode == Pxx2Mode::BindAccst {
+            STATE.accst_prime_frames = 0;
             STATE.mode = Pxx2Mode::Normal;
         }
     }
@@ -772,7 +794,12 @@ pub fn update_link(
         if !STATE.enabled {
             return;
         }
-        if STATE.last_tx_ms != 0 && now_ms.wrapping_sub(STATE.last_tx_ms) < PXX2_FRAME_PERIOD_MS {
+        let period_ms = if sub_proto.is_access() {
+            PXX2_FRAME_PERIOD_MS
+        } else {
+            PXX2_ACCST_FRAME_PERIOD_MS
+        };
+        if STATE.last_tx_ms != 0 && now_ms.wrapping_sub(STATE.last_tx_ms) < period_ms {
             return;
         }
         STATE.last_tx_ms = now_ms;
@@ -846,7 +873,21 @@ pub fn update_link(
                 }
             }
             Pxx2Mode::BindAccst => {
-                frame_len = build_accst_bind_frame(d16_bind_opt, rx_num, &mut frame);
+                if STATE.accst_prime_frames > 0 {
+                    STATE.accst_prime_frames -= 1;
+                    frame_len = build_channels_frame(
+                        channels_us,
+                        sub_proto,
+                        rx_num,
+                        range_check,
+                        false,
+                        failsafe_mode,
+                        failsafe_chs,
+                        &mut frame,
+                    );
+                } else {
+                    frame_len = build_accst_bind_frame(d16_bind_opt, rx_num, &mut frame);
+                }
             }
             Pxx2Mode::BindAccess => match STATE.bind_step {
                 BindStep::WaitAck => {
@@ -1289,7 +1330,14 @@ mod tests {
         );
         assert_eq!(frame[4] & PXX2_CHANNELS_FLAG0_FAILSAFE, 0);
 
-        // ACCST D16 bind: Ch9-16 (bit 0) + No Telem (bit 1) -> 0xC0, rx_num = 5
+        // ACCST D16 bind options:
+        // opt 1 = Ch1-8 Tel OFF -> 0x40 (bit 6); opt 2 = Ch9-16 Tel ON -> 0x80 (bit 7); opt 3 = both -> 0xC0
+        let blen1 = build_accst_bind_frame(0x01, 5, &mut frame);
+        assert_eq!(blen1, 17);
+        assert_eq!(frame[13], 0x40);
+        let blen2 = build_accst_bind_frame(0x02, 5, &mut frame);
+        assert_eq!(blen2, 17);
+        assert_eq!(frame[13], 0x80);
         let blen = build_accst_bind_frame(0x03, 5, &mut frame);
         assert_eq!(blen, 17);
         assert_eq!(frame[3], PXX2_TYPE_ID_BIND);

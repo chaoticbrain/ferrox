@@ -7,7 +7,9 @@
 use crate::buzzer::Buzzer;
 use crate::display::St7567;
 use crate::rf::pxx2::{
-    self, BindStep, Pxx2RxSettings, RegisterStep, PXX2_RX_SETTINGS_FLAG1_FASTPWM,
+    self, BindStep, Pxx2RxSettings, RegisterStep, PXX2_CH_ENABLE_SBUS_PIN,
+    PXX2_CH_ENABLE_SPORT_PIN, PXX2_CH_MAP_FBUS, PXX2_CH_MAP_SBUS_IN, PXX2_CH_MAP_SBUS_OUT,
+    PXX2_CH_MAP_SPORT, PXX2_MAX_OUTPUTS, PXX2_RX_SETTINGS_FLAG1_FASTPWM,
     PXX2_RX_SETTINGS_FLAG1_FPORT, PXX2_RX_SETTINGS_FLAG1_FPORT2, PXX2_RX_SETTINGS_FLAG1_SBUS24,
     PXX2_RX_SETTINGS_FLAG1_TELEMETRY_25MW, PXX2_RX_SETTINGS_FLAG1_TELEMETRY_DISABLED,
 };
@@ -414,6 +416,98 @@ fn update_bind(
     }
 }
 
+fn format_pin_label(pin: usize, buf: &mut [u8; 8]) -> &str {
+    buf[0..4].copy_from_slice(b"Pin ");
+    let n = write_u8_dec((pin + 1) as u8, &mut buf[4..]);
+    buf[4 + n] = b':';
+    ascii_as_str(&buf[..5 + n])
+}
+
+fn format_pin_mapping(
+    pin: usize,
+    mapping: u8,
+    sbus24: bool,
+    editing: bool,
+    buf: &mut [u8; 12],
+) -> &str {
+    let ch_max: u8 = if sbus24 { 23 } else { 15 };
+    let mut inner = [0u8; 10];
+    let inner_str: &str = if mapping <= ch_max {
+        inner[0..2].copy_from_slice(b"CH");
+        let n = write_u8_dec(mapping + 1, &mut inner[2..]);
+        ascii_as_str(&inner[..2 + n])
+    } else if mapping == PXX2_CH_MAP_SPORT
+        || (mapping == ch_max + 1 && pin as u8 == PXX2_CH_ENABLE_SPORT_PIN)
+    {
+        "S.Port"
+    } else if mapping == PXX2_CH_MAP_SBUS_OUT
+        || (mapping == ch_max + 1 && pin as u8 == PXX2_CH_ENABLE_SBUS_PIN)
+    {
+        "SBUS Out"
+    } else if mapping == PXX2_CH_MAP_FBUS {
+        "FBUS"
+    } else if mapping == PXX2_CH_MAP_SBUS_IN {
+        "SBUS In"
+    } else {
+        inner[0..2].copy_from_slice(b"CH");
+        let n = write_u8_dec(mapping.min(23) + 1, &mut inner[2..]);
+        ascii_as_str(&inner[..2 + n])
+    };
+
+    if editing {
+        let b = inner_str.as_bytes();
+        let len = b.len().min(10);
+        buf[0] = b'[';
+        buf[1..1 + len].copy_from_slice(&b[..len]);
+        buf[1 + len] = b']';
+        ascii_as_str(&buf[..2 + len])
+    } else {
+        let b = inner_str.as_bytes();
+        let len = b.len().min(12);
+        buf[..len].copy_from_slice(&b[..len]);
+        ascii_as_str(&buf[..len])
+    }
+}
+
+fn step_pin_mapping(pin: usize, cur: u8, sbus24: bool, forward: bool) -> u8 {
+    let ch_max: u8 = if sbus24 { 23 } else { 15 };
+    let mut seq = [0u8; 28];
+    let mut len = 0usize;
+    for ch in 0..=ch_max {
+        seq[len] = ch;
+        len += 1;
+    }
+    seq[len] = PXX2_CH_MAP_SPORT;
+    len += 1;
+    seq[len] = PXX2_CH_MAP_SBUS_OUT;
+    len += 1;
+    seq[len] = PXX2_CH_MAP_FBUS;
+    len += 1;
+    if pin == 0 {
+        seq[len] = PXX2_CH_MAP_SBUS_IN;
+        len += 1;
+    }
+
+    // Normalize legacy Pin 5/6 enable-port value (`ch_max + 1`) into S.Port/SBUS slot
+    let norm = if cur == ch_max + 1 && pin as u8 == PXX2_CH_ENABLE_SPORT_PIN {
+        PXX2_CH_MAP_SPORT
+    } else if cur == ch_max + 1 && pin as u8 == PXX2_CH_ENABLE_SBUS_PIN {
+        PXX2_CH_MAP_SBUS_OUT
+    } else {
+        cur
+    };
+
+    let idx = seq[..len].iter().position(|&v| v == norm).unwrap_or(0);
+    let next = if forward {
+        (idx + 1) % len
+    } else if idx == 0 {
+        len - 1
+    } else {
+        idx - 1
+    };
+    seq[next]
+}
+
 fn update_rx_settings(
     ctrl: &mut MenuController,
     lcd: &mut St7567,
@@ -423,6 +517,11 @@ fn update_rx_settings(
     rx_slot: u8,
 ) {
     if keys.cancel {
+        if ctrl.editing {
+            ctrl.editing = false;
+            buzzer.click();
+            return;
+        }
         pxx2::cancel_mode();
         ctrl.page_idx = PAGE_HOME;
         ctrl.selected_item = 5;
@@ -448,38 +547,69 @@ fn update_rx_settings(
         return;
     }
 
-    const ITEM_COUNT: usize = 7;
-    if ctrl.selected_item >= ITEM_COUNT {
-        ctrl.selected_item = ITEM_COUNT - 1;
+    const FLAGS_COUNT: usize = 6;
+    let out_cnt = (unsafe { EDIT_RX_SETTINGS.outputs_count } as usize).min(PXX2_MAX_OUTPUTS);
+    let write_idx = FLAGS_COUNT + out_cnt;
+    let item_count = write_idx + 1;
+
+    if ctrl.selected_item >= item_count {
+        ctrl.selected_item = item_count - 1;
     }
 
-    widgets::navigate_4slot_list(
-        &mut ctrl.selected_item,
-        &mut ctrl.scroll_offset,
-        ITEM_COUNT,
-        keys.up,
-        keys.down,
-        buzzer,
-    );
-
-    if keys.ok {
-        buzzer.click();
-        unsafe {
-            match ctrl.selected_item {
-                0 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_TELEMETRY_DISABLED,
-                1 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_FASTPWM,
-                2 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_FPORT,
-                3 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_FPORT2,
-                4 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_TELEMETRY_25MW,
-                5 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_SBUS24,
-                6 => {
-                    pxx2::write_rx_settings(EDIT_RX_SETTINGS);
-                    ctrl.page_idx = PAGE_HOME;
-                    ctrl.selected_item = 5;
-                    ctrl.scroll_offset = 2;
-                    return;
+    if ctrl.editing {
+        if ctrl.selected_item >= FLAGS_COUNT && ctrl.selected_item < write_idx {
+            let pin = ctrl.selected_item - FLAGS_COUNT;
+            let sbus24 = unsafe { EDIT_RX_SETTINGS.sbus24() };
+            if keys.up {
+                unsafe {
+                    EDIT_RX_SETTINGS.outputs_mapping[pin] =
+                        step_pin_mapping(pin, EDIT_RX_SETTINGS.outputs_mapping[pin], sbus24, true);
                 }
-                _ => {}
+                buzzer.play_tone(2200, 30);
+            } else if keys.down {
+                unsafe {
+                    EDIT_RX_SETTINGS.outputs_mapping[pin] =
+                        step_pin_mapping(pin, EDIT_RX_SETTINGS.outputs_mapping[pin], sbus24, false);
+                }
+                buzzer.play_tone(2200, 30);
+            }
+        }
+        if keys.ok {
+            ctrl.editing = false;
+            buzzer.click();
+        }
+    } else {
+        widgets::navigate_4slot_list(
+            &mut ctrl.selected_item,
+            &mut ctrl.scroll_offset,
+            item_count,
+            keys.up,
+            keys.down,
+            buzzer,
+        );
+
+        if keys.ok {
+            buzzer.click();
+            unsafe {
+                match ctrl.selected_item {
+                    0 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_TELEMETRY_DISABLED,
+                    1 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_FASTPWM,
+                    2 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_FPORT,
+                    3 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_FPORT2,
+                    4 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_TELEMETRY_25MW,
+                    5 => EDIT_RX_SETTINGS.flags ^= PXX2_RX_SETTINGS_FLAG1_SBUS24,
+                    idx if idx >= FLAGS_COUNT && idx < write_idx => {
+                        ctrl.editing = true;
+                    }
+                    idx if idx == write_idx => {
+                        pxx2::write_rx_settings(EDIT_RX_SETTINGS);
+                        ctrl.page_idx = PAGE_HOME;
+                        ctrl.selected_item = 5;
+                        ctrl.scroll_offset = 2;
+                        return;
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -487,7 +617,7 @@ fn update_rx_settings(
     let cfg = unsafe { EDIT_RX_SETTINGS };
     for slot in 0..4 {
         let idx = ctrl.scroll_offset + slot;
-        if idx >= ITEM_COUNT {
+        if idx >= item_count {
             break;
         }
         let is_sel = idx == ctrl.selected_item;
@@ -534,10 +664,30 @@ fn update_rx_settings(
                 "SBUS-24:",
                 Some(if cfg.sbus24() { "ON" } else { "OFF" }),
             ),
-            6 => widgets::draw_list_row_right(lcd, slot, is_sel, "[Write RX Settings]", None),
+            i if i >= FLAGS_COUNT && i < write_idx => {
+                let pin = i - FLAGS_COUNT;
+                let mut lbuf = [0u8; 8];
+                let mut vbuf = [0u8; 12];
+                let lbl = format_pin_label(pin, &mut lbuf);
+                let val = format_pin_mapping(
+                    pin,
+                    cfg.outputs_mapping[pin],
+                    cfg.sbus24(),
+                    ctrl.editing && is_sel,
+                    &mut vbuf,
+                );
+                widgets::draw_list_row_right(lcd, slot, is_sel, lbl, Some(val));
+            }
+            i if i == write_idx => {
+                widgets::draw_list_row_right(lcd, slot, is_sel, "[Write RX Settings]", None);
+            }
             _ => {}
         }
     }
 
-    widgets::draw_footer(lcd, "[OK] Toggle/Save [ESC] Back");
+    if ctrl.editing {
+        widgets::draw_footer(lcd, "[UP/DN] Map   [OK] Done");
+    } else {
+        widgets::draw_footer(lcd, "[OK] Edit/Save [ESC] Back");
+    }
 }
