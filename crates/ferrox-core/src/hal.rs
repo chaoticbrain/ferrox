@@ -746,6 +746,11 @@ pub trait UsbDriver {
         false
     }
 
+    /// Returns `true` if physical USB 5V VBUS is detected on the connector (`PA9` on STM32F4).
+    fn is_vbus_present(&self) -> bool {
+        false
+    }
+
     /// Enable or disable raw CDC-ACM passthrough mode (bypasses CLI `SerialHandler`).
     fn set_passthrough_mode(&mut self, _enabled: bool) {}
 

@@ -3084,7 +3084,7 @@ pub fn update_failsafe_setup(
     }
 }
 
-#[cfg(any(feature = "usb-passthrough", feature = "sd-logging", test))]
+#[cfg(any(feature = "usb-passthrough", feature = "sd-logging", feature = "usb-msc", test))]
 fn format_u32_dec(mut val: u32, buf: &mut [u8; 10]) -> &str {
     if val == 0 {
         buf[0] = b'0';
@@ -3497,10 +3497,34 @@ mod usb_storage_ui {
     use crate::usb::msc;
 
     static mut LAST_ERR: Option<&'static str> = None;
+    static mut FROM_POPUP: bool = false;
 
     pub fn reset() {
         unsafe {
             LAST_ERR = None;
+            FROM_POPUP = false;
+        }
+    }
+
+    pub fn start_from_popup(
+        ctrl: &mut MenuController,
+        storage: &RadioStorage,
+        buzzer: &mut Buzzer,
+    ) {
+        unsafe {
+            LAST_ERR = None;
+            FROM_POPUP = true;
+        }
+        ctrl.state = MenuState::UsbStorage;
+        ctrl.waiting_release = true;
+        match msc::start(storage.radio.usb_mode) {
+            Ok(()) => {
+                buzzer.play_tone_pattern(2400, 60, 40, 2);
+            }
+            Err(msg) => {
+                unsafe { LAST_ERR = Some(msg) };
+                buzzer.play_tone(600, 120);
+            }
         }
     }
 
@@ -3518,8 +3542,16 @@ mod usb_storage_ui {
             buzzer.click();
             if active {
                 msc::stop();
+                if unsafe { FROM_POPUP } {
+                    ctrl.state = MenuState::Closed;
+                    ctrl.waiting_release = true;
+                }
             } else {
-                ctrl.state = MenuState::RadioSetup;
+                ctrl.state = if unsafe { FROM_POPUP } {
+                    MenuState::Closed
+                } else {
+                    MenuState::RadioSetup
+                };
             }
             return;
         }
@@ -3594,6 +3626,71 @@ pub fn update_usb_storage(
     buzzer: &mut Buzzer,
 ) {
     usb_storage_ui::update(ctrl, lcd, nav, storage, buzzer);
+}
+
+#[cfg(any(feature = "usb-msc", test))]
+pub fn update_usb_select(
+    ctrl: &mut MenuController,
+    lcd: &mut St7567,
+    nav: &NavKeys,
+    storage: &mut RadioStorage,
+    buzzer: &mut Buzzer,
+) {
+    const ITEMS: [&str; 4] = [
+        "USB Storage (SD)",
+        "USB Joystick (HID)",
+        "USB Serial (VCP)",
+        "USB Composite",
+    ];
+
+    if nav.cancel {
+        ctrl.close(buzzer);
+        return;
+    }
+
+    if ctrl.selected_item >= ITEMS.len() {
+        ctrl.selected_item = 0;
+    }
+
+    widgets::navigate_4slot_list(
+        &mut ctrl.selected_item,
+        &mut ctrl.scroll_offset,
+        ITEMS.len(),
+        nav.up,
+        nav.down,
+        buzzer,
+    );
+
+    if nav.ok {
+        match ctrl.selected_item {
+            0 => {
+                usb_storage_ui::start_from_popup(ctrl, storage, buzzer);
+                return;
+            }
+            1 => {
+                crate::usb::request_init(1);
+                ctrl.close(buzzer);
+                return;
+            }
+            2 => {
+                crate::usb::request_init(2);
+                ctrl.close(buzzer);
+                return;
+            }
+            _ => {
+                crate::usb::request_init(3);
+                ctrl.close(buzzer);
+                return;
+            }
+        }
+    }
+
+    lcd.clear_buffer();
+    widgets::draw_header(lcd, "USB CONNECTED");
+    for (slot, label) in ITEMS.iter().enumerate() {
+        widgets::draw_list_row_right(lcd, slot, slot == ctrl.selected_item, label, None);
+    }
+    widgets::draw_footer(lcd, "[OK] Select   [ESC] Cancel");
 }
 
 #[cfg(test)]

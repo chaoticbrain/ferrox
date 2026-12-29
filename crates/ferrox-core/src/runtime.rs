@@ -553,6 +553,10 @@ pub struct BackgroundIdleManager {
     pub prev_ms_ok: bool,
     #[cfg(all(feature = "multiswitch", feature = "touch"))]
     pub prev_ms_touch: Option<(usize, usize)>,
+    #[cfg(any(feature = "usb-msc", test))]
+    pub usb_vbus_present: bool,
+    #[cfg(any(feature = "usb-msc", test))]
+    pub usb_vbus_debounce_ms: u16,
     pub board_idle: <ActiveBoard as BoardProfile>::IdleState,
 }
 
@@ -634,6 +638,10 @@ impl BackgroundIdleManager {
             prev_ms_ok: false,
             #[cfg(all(feature = "multiswitch", feature = "touch"))]
             prev_ms_touch: None,
+            #[cfg(any(feature = "usb-msc", test))]
+            usb_vbus_present: false,
+            #[cfg(any(feature = "usb-msc", test))]
+            usb_vbus_debounce_ms: 0,
             board_idle: ActiveBoard::create_idle_state(),
         }
     }
@@ -1110,6 +1118,43 @@ impl BackgroundIdleManager {
 
         // 8b. Long-press OK (1.2s) from flight dashboard opens Settings Menu;
         //     Short-press OK on F5J dashboard when landed cycles landing bonus points
+        #[cfg(any(feature = "usb-msc", test))]
+        {
+            let raw_vbus = crate::usb::is_vbus_present();
+            if raw_vbus != self.usb_vbus_present {
+                self.usb_vbus_debounce_ms = self.usb_vbus_debounce_ms.saturating_add(dt_ms);
+                if self.usb_vbus_debounce_ms >= 120 {
+                    self.usb_vbus_present = raw_vbus;
+                    self.usb_vbus_debounce_ms = 0;
+                    if raw_vbus {
+                        if !flight.is_armed
+                            && !menu_active
+                            && !crate::usb::msc::is_active()
+                            && !crate::usb::passthrough::is_active()
+                        {
+                            menu_controller.open_at(crate::ui::menu::MenuState::UsbSelect, buzzer);
+                        }
+                    } else {
+                        if crate::usb::msc::is_active() {
+                            crate::usb::msc::stop();
+                        }
+                        if matches!(
+                            menu_controller.state,
+                            crate::ui::menu::MenuState::UsbSelect
+                                | crate::ui::menu::MenuState::UsbStorage
+                        ) {
+                            menu_controller.close(buzzer);
+                        }
+                        if storage.radio.usb_mode == 0 && !crate::usb::passthrough::is_active() {
+                            crate::usb::request_init(0);
+                        }
+                    }
+                }
+            } else {
+                self.usb_vbus_debounce_ms = 0;
+            }
+        }
+
         if !menu_active {
             if ok_held {
                 self.ok_hold_ms = self.ok_hold_ms.saturating_add(dt_ms);

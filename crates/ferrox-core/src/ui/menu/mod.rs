@@ -42,6 +42,8 @@ pub enum MenuState {
     UsbPassthrough,
     #[cfg(any(feature = "usb-msc", test))]
     UsbStorage,
+    #[cfg(any(feature = "usb-msc", test))]
+    UsbSelect,
     MultiFlash,
     InputSetup,
     TelemSetup,
@@ -521,6 +523,10 @@ impl MenuController {
             #[cfg(any(feature = "usb-msc", test))]
             MenuState::UsbStorage => {
                 screens::setup::update_usb_storage(self, lcd, &nav_keys, storage, buzzer);
+            }
+            #[cfg(any(feature = "usb-msc", test))]
+            MenuState::UsbSelect => {
+                screens::setup::update_usb_select(self, lcd, &nav_keys, storage, buzzer);
             }
             MenuState::MultiFlash => {
                 #[cfg(any(feature = "sd-logging", test))]

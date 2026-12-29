@@ -341,12 +341,17 @@ impl UsbDriver for Stm32f4UsbDriver {
             MSC_RESET_PENDING = false;
             PT_RX_HEAD = 0;
             PT_RX_TAIL = 0;
-            MSC_RX_LEN = 0;
-            MSC_RX_READY = false;
-            MSC_RESET_PENDING = false;
             SERIAL_HANDLER = SerialHandler::new();
 
             let rcc = &*pac::RCC::ptr();
+
+            // Always enable GPIOA and configure PA9 (USB_VBUS, 5V-tolerant FT pin per RM0090)
+            // as floating input so cable plug-in is detected even when usb_mode == Off.
+            rcc.ahb1enr.modify(|r, w| w.bits(r.bits() | (1 << 0)));
+            let _ = rcc.ahb1enr.read().bits();
+            let gpioa = &*pac::GPIOA::ptr();
+            gpioa.moder.modify(|r, w| w.bits(r.bits() & !(0x03 << 18)));
+            gpioa.pupdr.modify(|r, w| w.bits(r.bits() & !(0x03 << 18)));
 
             if usb_mode == UsbMode::Off {
                 if (rcc.ahb2enr.read().bits() & (1 << 7)) != 0 {
@@ -537,6 +542,17 @@ impl UsbDriver for Stm32f4UsbDriver {
 
     fn is_configured(&self) -> bool {
         unsafe { CONFIG_VALUE != 0 }
+    }
+
+    fn is_vbus_present(&self) -> bool {
+        unsafe {
+            let rcc = &*pac::RCC::ptr();
+            if (rcc.ahb1enr.read().bits() & (1 << 0)) == 0 {
+                return false;
+            }
+            let gpioa = &*pac::GPIOA::ptr();
+            (gpioa.idr.read().bits() & (1 << 9)) != 0
+        }
     }
 
     fn set_passthrough_mode(&mut self, enabled: bool) {

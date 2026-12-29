@@ -114,6 +114,15 @@ pub fn is_configured() -> bool {
     }
 }
 
+/// Returns true if physical USB 5V VBUS is detected on the connector.
+pub fn is_vbus_present() -> bool {
+    if let Some(driver) = unsafe { USB_DRIVER.as_ref() } {
+        driver.is_vbus_present()
+    } else {
+        false
+    }
+}
+
 /// Enable or disable raw CDC-ACM passthrough mode on the active USB driver.
 pub fn set_passthrough_mode(enabled: bool) {
     if let Some(ref mut driver) = unsafe { USB_DRIVER.as_mut() } {
