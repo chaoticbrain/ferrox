@@ -10,11 +10,6 @@ on:
       - 'LICENSE'
   pull_request:
     branches: [ "main", "dev" ]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.agents/**'
-      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
@@ -28,8 +23,42 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}${{ steps.force.outputs.code }}
+    steps:
+      - name: Check changed paths on PR
+        if: github.event_name == 'pull_request'
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            code:
+              - 'crates/**'
+              - 'boards/**'
+              - 'tools/**'
+              - '.cargo/**'
+              - '.github/workflows/**'
+              - '.github/actions/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain*'
+
+      - name: Force full run on push or manual dispatch
+        if: github.event_name != 'pull_request'
+        id: force
+        run: echo "code=true" >> "${GITHUB_OUTPUT}"
+
   clippy:
     name: Clippy (-D warnings)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -53,6 +82,8 @@ jobs:
 
   test:
     name: Host Unit Tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -84,16 +115,64 @@ jobs:
 
   firmware:
     name: Build Firmware
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     uses: ./.github/workflows/_build-firmware.yml
     with:
       include-hex: false
       artifact-name: ${{ github.event_name == 'pull_request' && format('firmware-pr-{0}', github.event.pull_request.number) || format('firmware-run-{0}', github.run_id) }}
       retention-days: ${{ github.event_name == 'pull_request' && 7 || 1 }}
 
+  check-and-build:
+    name: Check, Clippy & Build
+    needs: [ changes, clippy, test, firmware ]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate required checks
+        env:
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CLIPPY_RESULT: ${{ needs.clippy.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          FIRMWARE_RESULT: ${{ needs.firmware.result }}
+        run: |
+          set -euo pipefail
+          if [[ "${CHANGES_RESULT}" != "success" ]]; then
+            echo "::error::Change detection failed (${CHANGES_RESULT})."
+            exit 1
+          fi
+          if [[ "${CODE_CHANGED}" != "true" ]]; then
+            {
+              echo "### Check, Clippy & Build"
+              echo ""
+              echo "Docs/metadata-only change — code checks skipped cleanly."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          failed=0
+          for pair in "clippy:${CLIPPY_RESULT}" "test:${TEST_RESULT}" "firmware:${FIRMWARE_RESULT}"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            if [[ "${res}" != "success" ]]; then
+              echo "::error::Required job '${name}' did not succeed (result: ${res})."
+              failed=1
+            fi
+          done
+          if [[ "${failed}" -ne 0 ]]; then
+            exit 1
+          fi
+          {
+            echo "### Check, Clippy & Build"
+            echo ""
+            echo "All required checks passed (\`clippy\`, \`test\`, \`firmware\`)."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
   publish:
     name: Publish Rolling Pre-release
-    needs: [ clippy, test, firmware ]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+    needs: [ changes, clippy, test, firmware ]
+    if: github.event_name == 'push' && needs.changes.outputs.code == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
