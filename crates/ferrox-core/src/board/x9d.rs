@@ -32,6 +32,7 @@ impl Qx7FamilyProfile for X9dSpec {
     const DISPLAY_HEIGHT: usize = 64;
 
     const HAS_S2_POT: bool = true;
+    const HAS_ROTARY_ENCODER: bool = !cfg!(feature = "no-rotary-encoder");
     const DEFAULT_SA_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SB_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SC_MODE: AdcInputMode = AdcInputMode::ThreePos;

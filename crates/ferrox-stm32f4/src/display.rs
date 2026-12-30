@@ -182,33 +182,78 @@ impl<H: Qx7HalDescriptor> DisplayBus for St7567SpiBus<H> {
                 )
             });
 
-            // 7. PD13 (Backlight): AF2 (TIM4_CH2)
+            // 7. Backlight TIM4 PWM: PD13 (CH2) + optional PD15 (CH4 on dual-color X9D+ backlight)
             gpiod
                 .moder
                 .modify(|r, w| w.bits((r.bits() & !(0x03 << 26)) | (0x02 << 26)));
             gpiod
                 .afrh
                 .modify(|r, w| w.bits((r.bits() & !(0x0F << 20)) | (0x02 << 20)));
+            if H::HAS_DUAL_BACKLIGHT_PD13_PD15 {
+                gpiod
+                    .moder
+                    .modify(|r, w| w.bits((r.bits() & !(0x03 << 30)) | (0x02 << 30)));
+                gpiod
+                    .afrh
+                    .modify(|r, w| w.bits((r.bits() & !(0x0F << 28)) | (0x02 << 28)));
+            }
 
-            // TIM4 PWM Setup: 84 MHz / 84 = 1 MHz count, ARR = 999 (1 kHz PWM)
-            tim4.psc.write(|w| w.bits(83));
+            // TIM4 PWM Setup: TIM_APB1_HZ / 1 MHz -> 1 kHz PWM (ARR = 999)
+            let psc = (crate::chip::TIM_APB1_HZ / 1_000_000) - 1;
+            tim4.psc.write(|w| w.bits(psc));
             tim4.arr.write(|w| w.bits(999));
             tim4.ccr2().write(|w| w.bits(999)); // Initial 100% duty
             tim4.ccmr1_output()
                 .modify(|r, w| w.bits((r.bits() & !(0x7F << 8)) | (0x06 << 12) | (1 << 11)));
-            tim4.ccer.modify(|r, w| w.bits(r.bits() | (1 << 4)));
+            let mut ccer_bits = 1 << 4; // CC2E
+            if H::HAS_DUAL_BACKLIGHT_PD13_PD15 {
+                tim4.ccr4().write(|w| w.bits(999));
+                tim4.ccmr2_output()
+                    .modify(|r, w| w.bits((r.bits() & !(0x7F << 8)) | (0x06 << 12) | (1 << 11)));
+                ccer_bits |= 1 << 12; // CC4E
+            }
+            tim4.ccer.modify(|r, w| w.bits(r.bits() | ccer_bits));
             tim4.egr.write(|w| w.bits(1));
             tim4.cr1.modify(|r, w| w.bits(r.bits() | 0x01)); // CEN
 
-            // 8. Hardware Reset Pulse (ST7567 RC reset + booster settle)
+            // 8. Hardware Reset Pulse
             gpiod.bsrr.write(|w| w.bits(1 << (12 + 16))); // RST LOW
-            self.delay_cycles(168_000 * 15); // ~15ms
+            self.delay_cycles(crate::chip::CYCLES_PER_MS * 15); // ~15ms
             gpiod.bsrr.write(|w| w.bits(1 << 12)); // RST HIGH
-            self.delay_cycles(168_000 * 150); // ~150ms
+            self.delay_cycles(crate::chip::CYCLES_PER_MS * 150); // ~150ms
         }
 
-        if H::IS_OLED_SSD1309 {
-            // 9a. SSD1309 128x64 SPI OLED Controller Initialization Sequence (GX12)
+        if H::IS_212X64_GRAY4 {
+            // 9a. Taranis X9D+ / X9E 212x64 4-bit Grayscale SPI3 Controller (EdgeTX lcd_driver_spi.cpp:215)
+            self.write_cmd(0x2F); // Internal pump control
+            self.delay_cycles(crate::chip::CYCLES_PER_MS * 20);
+            self.write_cmd(0x24); // Temperature compensation
+            self.write_cmd(0xE9); // Set bias = 1/10
+            self.write_cmd(0x81); // Set Vop
+            self.write_cmd(160u8.saturating_add(25)); // Default contrast
+            self.write_cmd(0xA2); // Set line rate: 28 KLPS
+            self.write_cmd(0x28); // Set panel loading
+            self.write_cmd(0x40); // Scroll line LSB
+            self.write_cmd(0x50); // Scroll line MSB
+            self.write_cmd(0x89); // RAM address control
+            self.write_cmd(0xC0); // LCD mapping control
+            self.write_cmd(0x04); // MX = 0, MY = 1
+            self.write_cmd(0xD0); // Display pattern = 16-scale gray
+            self.write_cmd(0xF1); // Set COM end
+            self.write_cmd(0x3F); // 64
+            self.write_cmd(0xF8); // Window program disable
+            self.write_cmd(0xF5); // Start row = 0
+            self.write_cmd(0x00);
+            self.write_cmd(0xF7); // End row = 31 (64 / 2)
+            self.write_cmd(0x1F);
+            self.write_cmd(0xF4); // Start col = 0
+            self.write_cmd(0x00);
+            self.write_cmd(0xF6); // End col = 211 (0xD3)
+            self.write_cmd(0xD3);
+            self.write_cmd(0xAF); // Exit sleep / display ON
+            self.delay_cycles(crate::chip::CYCLES_PER_MS * 20);
+        } else if H::IS_OLED_SSD1309 {
+            // 9b. SSD1309 128x64 SPI OLED Controller Initialization Sequence (GX12)
             let seg_cmd = if H::LCD_HORIZ_INVERT { 0xA0 } else { 0xA1 };
             let com_cmd = if H::LCD_VERT_INVERT { 0xC0 } else { 0xC8 };
 
@@ -241,19 +286,19 @@ impl<H: Qx7HalDescriptor> DisplayBus for St7567SpiBus<H> {
             self.write_cmd(0x2E); // Deactivate scroll
             if let Some(vcc_pin) = H::OLED_VCC_CS {
                 vcc_pin.enable_clock_and_output(false);
-                self.delay_cycles(168_000 * 100); // 100ms power rail settle (EdgeTX lcd_driver_spi.cpp:189)
+                self.delay_cycles(crate::chip::CYCLES_PER_MS * 100); // 100ms power rail settle
                 vcc_pin.set_high();
             }
             self.write_cmd(0xAF); // Display ON
-            self.delay_cycles(168_000 * 20);
+            self.delay_cycles(crate::chip::CYCLES_PER_MS * 20);
         } else {
-            // 9b. ST7567 Controller Initialization Sequence
+            // 9c. ST7567 Controller Initialization Sequence
             let seg_cmd = if H::LCD_HORIZ_INVERT { 0xA1 } else { 0xA0 };
             let com_cmd = if H::LCD_VERT_INVERT { 0xC8 } else { 0xC0 };
             let contrast_val = (0x25 as i16 + H::LCD_CONTRAST_OFFSET as i16).clamp(0, 0x3F) as u8;
 
             self.write_cmd(0xE2); // Soft reset
-            self.delay_cycles(168_000 * 10);
+            self.delay_cycles(crate::chip::CYCLES_PER_MS * 10);
             self.write_cmd(seg_cmd);
             self.write_cmd(com_cmd);
             self.write_cmd(0xF8); // Set booster ratio
@@ -265,11 +310,36 @@ impl<H: Qx7HalDescriptor> DisplayBus for St7567SpiBus<H> {
             self.write_cmd(contrast_val);
             self.write_cmd(0xA6); // Normal display (not inverse)
             self.write_cmd(0xAF); // Display ON
-            self.delay_cycles(168_000 * 20); // 20ms for internal DC-DC converter startup
+            self.delay_cycles(crate::chip::CYCLES_PER_MS * 20); // 20ms for internal DC-DC converter startup
         }
     }
 
     fn flush(&mut self, framebuffer: &[u8]) {
+        if H::IS_212X64_GRAY4 {
+            // 212x64 4-bit grayscale controller (EdgeTX lcd_driver_spi.cpp + gui/212x64/lcd.cpp):
+            // Set column=0, row=0 then stream 32 row-pairs (even y = low nibble 0x0F, odd y = high nibble 0xF0).
+            self.write_cmd(0x00); // Col LSB
+            self.write_cmd(0x10); // Col MSB
+            self.write_cmd(0x60); // Row LSB
+            self.write_cmd(0x70); // Row MSB
+            let cols = (framebuffer.len() / 8).min(212);
+            let mut row_buf = [0u8; 212];
+            for row_pair in 0..32usize {
+                let y0 = row_pair * 2;
+                let page_off = (y0 / 8) * cols;
+                let bit0 = 1u8 << (y0 & 7);
+                let bit1 = 1u8 << ((y0 + 1) & 7);
+                for x in 0..cols {
+                    let b = framebuffer[page_off + x];
+                    let lo = if (b & bit0) != 0 { 0x0F } else { 0x00 };
+                    let hi = if (b & bit1) != 0 { 0xF0 } else { 0x00 };
+                    row_buf[x] = lo | hi;
+                }
+                self.write_data_burst(&row_buf[..cols]);
+            }
+            return;
+        }
+
         let col_offset: u8 = if !H::IS_OLED_SSD1309 && H::LCD_HORIZ_INVERT {
             4
         } else {
@@ -288,7 +358,11 @@ impl<H: Qx7HalDescriptor> DisplayBus for St7567SpiBus<H> {
     }
 
     fn set_contrast(&mut self, contrast: u8) {
-        if H::IS_OLED_SSD1309 {
+        if H::IS_212X64_GRAY4 {
+            let val = 160u8.saturating_add(contrast.min(60));
+            self.write_cmd(0x81);
+            self.write_cmd(val);
+        } else if H::IS_OLED_SSD1309 {
             let scaled = ((contrast.clamp(15, 55) as u16 - 15) * 239 / 40 + 16).min(255) as u8;
             self.write_cmd(0x81);
             self.write_cmd(scaled);
@@ -313,5 +387,8 @@ impl<H: Qx7HalDescriptor> DisplayBus for St7567SpiBus<H> {
         let duty = (pct.min(100) as u32 * 999) / 100;
         let tim4 = unsafe { &*pac::TIM4::ptr() };
         tim4.ccr2().write(|w| unsafe { w.bits(duty) });
+        if H::HAS_DUAL_BACKLIGHT_PD13_PD15 {
+            tim4.ccr4().write(|w| unsafe { w.bits(duty) });
+        }
     }
 }

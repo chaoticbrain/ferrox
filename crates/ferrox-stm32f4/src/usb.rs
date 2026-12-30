@@ -340,7 +340,7 @@ impl UsbDriver for Stm32f4UsbDriver {
                     let dctl = reg_read(OTG_DCTL);
                     reg_write(OTG_DCTL, dctl | (1 << 1));
                     reg_write(OTG_GAHBCFG, 0);
-                    cortex_m::asm::delay(168_000 * 5);
+                    cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 5);
                 }
                 rcc.ahb2enr.modify(|r, w| w.bits(r.bits() & !(1 << 7)));
                 let _ = rcc.ahb2enr.read().bits();
@@ -374,7 +374,7 @@ impl UsbDriver for Stm32f4UsbDriver {
 
             // 3. Reset OTG_FS peripheral via RCC_AHB2RSTR for a clean re-enumeration
             rcc.ahb2rstr.modify(|r, w| w.bits(r.bits() | (1 << 7)));
-            cortex_m::asm::delay(1680);
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_US * 10);
             rcc.ahb2rstr.modify(|r, w| w.bits(r.bits() & !(1 << 7)));
             let _ = rcc.ahb2rstr.read().bits();
 
@@ -399,10 +399,10 @@ impl UsbDriver for Stm32f4UsbDriver {
             // 6. Activate FS transceiver with NOVBUSSENS=1 (RM0090 §34.17.13)
             reg_write(OTG_GCCFG, (1 << 16) | (1 << 21));
 
-            // 7. Force Device Mode (FDMOD=1), PHYSEL=1, TRDT=6 (for 168 MHz HCLK, RM0090 Table 218)
+            // 7. Force Device Mode (FDMOD=1), PHYSEL=1, TRDT=6 (valid for HCLK >= 32 MHz, RM0033/RM0090)
             reg_write(OTG_GUSBCFG, (1 << 30) | (6 << 10) | (1 << 6));
-            // RM0090 §34.17.3: wait >= 25 ms after forcing device mode
-            cortex_m::asm::delay(168_000 * 30);
+            // RM0033/RM0090: wait >= 25 ms after forcing device mode
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 30);
 
             // 8. Device configuration: Full-Speed (DSPD = 0b11), non-zero-length status OUT handshake = 0
             reg_write(OTG_DCFG, 0x03);

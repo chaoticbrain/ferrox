@@ -758,6 +758,12 @@ mod tests {
         assert_eq!(compute_usart_brr(84_000_000, 2_250_000), (37, false));
         assert_eq!(compute_usart_brr(84_000_000, 3_750_000), (22, false));
         assert_eq!(compute_usart_brr(84_000_000, 5_250_000), (16, false));
+        // STM32F205 APB1 (30 MHz) & APB2 (60 MHz): 3.75M exact on both buses
+        assert_eq!(compute_usart_brr(30_000_000, 400_000), (75, false));
+        assert_eq!(compute_usart_brr(30_000_000, 1_870_000), (16, false));
+        assert_eq!(compute_usart_brr(30_000_000, 3_750_000), (0x10, true));
+        assert_eq!(compute_usart_brr(60_000_000, 400_000), (150, false));
+        assert_eq!(compute_usart_brr(60_000_000, 3_750_000), (16, false));
 
         // Labels synced between Protocol Setup menu and RF Diagnostics
         for menu_idx in 0..=CRSF_MAX_BAUD_IDX {

@@ -126,7 +126,10 @@ pub fn render(
     let vbat_warn_mv = (storage.radio.vbat_warn_deci as u16) * 100;
     let vbat_is_low = battery_mv < vbat_warn_mv;
 
-    let vbat_max_mv = if crate::board::is_evolution_variant() {
+    let vbat_max_mv = if <crate::board::ActiveBoard as crate::board::BoardProfile>::VBAT_GAUGE_MAX_MV > 0 {
+        <crate::board::ActiveBoard as crate::board::BoardProfile>::VBAT_GAUGE_MAX_MV
+            .max(vbat_warn_mv.saturating_add(400))
+    } else if crate::board::is_evolution_variant() {
         4200u16.max(vbat_warn_mv.saturating_add(700))
     } else {
         6000u16.max(vbat_warn_mv.saturating_add(1600))

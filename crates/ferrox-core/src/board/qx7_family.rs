@@ -68,6 +68,7 @@ pub struct Qx7IdleState {
     exit: KeyHold,
     prev_enc_up: bool,
     prev_enc_down: bool,
+    btn_nav_cooldown_ms: u16,
 }
 
 impl Default for Qx7IdleState {
@@ -90,6 +91,7 @@ impl Qx7IdleState {
             exit: KeyHold::new(),
             prev_enc_up: false,
             prev_enc_down: false,
+            btn_nav_cooldown_ms: 0,
         }
     }
 }
@@ -142,17 +144,31 @@ impl BoardIdleHook for Qx7IdleState {
         self.latched_keys |= keys;
 
         let up_raw = (keys & (1 << 9)) != 0;
-        let up_pressed = up_raw && !self.prev_enc_up;
+        let up_edge = up_raw && !self.prev_enc_up;
         self.prev_enc_up = up_raw;
 
         let down_raw = (keys & (1 << 8)) != 0;
-        let down_pressed = down_raw && !self.prev_enc_down;
+        let down_edge = down_raw && !self.prev_enc_down;
         self.prev_enc_down = down_raw;
+
+        // Debounce mechanical Up/Down buttons on button-only radios (e.g., T-Lite, T12, pre-'19 X9D+)
+        // so switch contact bounce cannot jump multiple dashboard pages on a single press.
+        let has_rotary = <crate::board::ActiveBoard as crate::board::BoardProfile>::HAS_ROTARY_ENCODER;
+        self.btn_nav_cooldown_ms = self.btn_nav_cooldown_ms.saturating_sub(dt_ms);
+        let nav_ready = has_rotary || self.btn_nav_cooldown_ms == 0;
+        let up_pressed = up_edge && nav_ready;
+        let down_pressed = down_edge && nav_ready;
 
         if !menu_active {
             if up_pressed {
+                if !has_rotary {
+                    self.btn_nav_cooldown_ms = 60;
+                }
                 dashboard.navigate(false, storage, buzzer);
             } else if down_pressed {
+                if !has_rotary {
+                    self.btn_nav_cooldown_ms = 60;
+                }
                 dashboard.navigate(true, storage, buzzer);
             }
         }
@@ -305,8 +321,13 @@ pub trait Qx7FamilyProfile: Copy + Clone + 'static {
     const ADAPTIVE_CH_NAMES: &'static [&'static str];
     const AUX_SOURCES: &'static [u8];
 
+    const HAS_ROTARY_ENCODER: bool = true;
     const DISPLAY_WIDTH: usize = 128;
     const DISPLAY_HEIGHT: usize = 64;
+    const VBAT_WARN_MIN_DECI: u8 = 58;
+    const VBAT_WARN_MAX_DECI: u8 = 80;
+    const VBAT_WARN_DEFAULT_DECI: u8 = 66;
+    const VBAT_GAUGE_MAX_MV: u16 = 0;
     const BAY_CONNECTOR: crate::board::BayConnectorKind = crate::board::BayConnectorKind::Jr5Pin;
     const HAS_EXTERNAL_FULL_DUPLEX_UART: bool = true;
 }
@@ -347,16 +368,17 @@ macro_rules! impl_qx7_board_profile {
             const MAX_AUX_SRC: u8 = 14;
 
             const HAS_JOG_WHEELS: bool = false;
-            const HAS_ROTARY_ENCODER: bool = true;
+            const HAS_ROTARY_ENCODER: bool = <$spec as Qx7FamilyProfile>::HAS_ROTARY_ENCODER;
             const HAS_TOUCH: bool = false;
             const HAS_RGB_BACKLIGHT: bool = true;
             const HAS_REAR_AND_J4_SWITCHES: bool = false;
             const HAS_SOFT_POWER_LATCH: bool = true;
             const ALLOW_CANCEL_HOLD_TIMER_RESET: bool = false;
 
-            const VBAT_WARN_MIN_DECI: u8 = 58;
-            const VBAT_WARN_MAX_DECI: u8 = 80;
-            const VBAT_WARN_DEFAULT_DECI: u8 = 66;
+            const VBAT_WARN_MIN_DECI: u8 = <$spec as Qx7FamilyProfile>::VBAT_WARN_MIN_DECI;
+            const VBAT_WARN_MAX_DECI: u8 = <$spec as Qx7FamilyProfile>::VBAT_WARN_MAX_DECI;
+            const VBAT_WARN_DEFAULT_DECI: u8 = <$spec as Qx7FamilyProfile>::VBAT_WARN_DEFAULT_DECI;
+            const VBAT_GAUGE_MAX_MV: u16 = <$spec as Qx7FamilyProfile>::VBAT_GAUGE_MAX_MV;
 
             const MAIN_MENU_ITEMS: &'static [MainMenuItem] = &[
                 MainMenuItem::ModelSelect,
@@ -486,7 +508,13 @@ macro_rules! impl_qx7_board_profile {
             const HAS_INTERNAL_AFHDS2A: bool = false;
             const HAS_INTERNAL_CRSF: bool = true;
             const HAS_EXTERNAL_MODULE_BAY: bool = true;
-            const MAX_CRSF_BAUD_IDX_FULL: u8 = crate::uart::CRSF_BAUD_5M25;
+            // STM32F205 runs APB1=30MHz / APB2=60MHz: 3.75M is exact (OVER8=1 on APB1, OVER8=0 on APB2),
+            // whereas 5.25M on 30MHz APB1 requires N=5.71 < 8 (impossible per RM0033 §24.3.4).
+            const MAX_CRSF_BAUD_IDX_FULL: u8 = if cfg!(feature = "mcu-f205") {
+                crate::uart::CRSF_BAUD_3M75
+            } else {
+                crate::uart::CRSF_BAUD_5M25
+            };
             const MAX_CRSF_BAUD_IDX_HALF: u8 = crate::uart::CRSF_BAUD_3M75;
             const HAS_EXTERNAL_FULL_DUPLEX_UART: bool =
                 <$spec as Qx7FamilyProfile>::HAS_EXTERNAL_FULL_DUPLEX_UART;

@@ -62,26 +62,36 @@ impl<H: Qx7HalDescriptor> KeyDriver for Qx7KeyDriver<H> {
         if let Some(pin) = H::KEY_TELE {
             pin.enable_clock_and_input_pullup();
         }
+        if let Some(pin) = H::KEY_UP {
+            pin.enable_clock_and_input_pullup();
+        }
+        if let Some(pin) = H::KEY_DOWN {
+            pin.enable_clock_and_input_pullup();
+        }
 
         // 4. Configure Rotary Encoder Pins on GPIOE: PE9 (Enc A) + PE{ROTENC_PIN_B} (Enc B)
-        unsafe {
-            let pin_b = H::ROTENC_PIN_B;
-            gpioe
-                .moder
-                .modify(|r, w| w.bits(r.bits() & !((0x03 << 18) | (0x03 << (pin_b * 2)))));
-            gpioe.pupdr.modify(|r, w| {
-                w.bits(
-                    (r.bits() & !((0x03 << 18) | (0x03 << (pin_b * 2))))
-                        | (0x01 << 18)
-                        | (0x01 << (pin_b * 2)),
-                )
-            });
+        if H::HAS_ROTARY_ENCODER {
+            unsafe {
+                let pin_b = H::ROTENC_PIN_B;
+                gpioe
+                    .moder
+                    .modify(|r, w| w.bits(r.bits() & !((0x03 << 18) | (0x03 << (pin_b * 2)))));
+                gpioe.pupdr.modify(|r, w| {
+                    w.bits(
+                        (r.bits() & !((0x03 << 18) | (0x03 << (pin_b * 2))))
+                            | (0x01 << 18)
+                            | (0x01 << (pin_b * 2)),
+                    )
+                });
 
-            // Read initial encoder state
-            let e_idr = gpioe.idr.read().bits();
-            let a = (e_idr >> 9) & 1;
-            let b = (e_idr >> pin_b) & 1;
-            self.prev_enc_state = (a | (b << 1)) as u8;
+                // Read initial encoder state
+                let e_idr = gpioe.idr.read().bits();
+                let a = (e_idr >> 9) & 1;
+                let b = (e_idr >> pin_b) & 1;
+                self.prev_enc_state = (a | (b << 1)) as u8;
+            }
+        } else {
+            let _ = gpioe;
         }
 
         // 5. Configure Extended Switches (SE, SF, SG, SH)
@@ -139,31 +149,40 @@ impl<H: Qx7HalDescriptor> KeyDriver for Qx7KeyDriver<H> {
             keys |= 1 << 7;
         }
 
-        // Rotary Encoder Navigation (PE9 / PE{H::ROTENC_PIN_B}):
-        unsafe {
-            let gpioe = &*pac::GPIOE::ptr();
-            let e_idr = gpioe.idr.read().bits();
-            let a = (e_idr >> 9) & 1;
-            let b = (e_idr >> H::ROTENC_PIN_B) & 1;
-            let enc_cur = (a | (b << 1)) as u8;
+        // Rotary Encoder Navigation (PE9 / PE{H::ROTENC_PIN_B}) or direct Up/Down buttons:
+        if H::HAS_ROTARY_ENCODER {
+            unsafe {
+                let gpioe = &*pac::GPIOE::ptr();
+                let e_idr = gpioe.idr.read().bits();
+                let a = (e_idr >> 9) & 1;
+                let b = (e_idr >> H::ROTENC_PIN_B) & 1;
+                let enc_cur = (a | (b << 1)) as u8;
 
-            if enc_cur != self.prev_enc_state {
-                let transition = (self.prev_enc_state << 2) | enc_cur;
-                self.prev_enc_state = enc_cur;
-                let raw_delta: i8 = match transition {
-                    0b0001 | 0b0111 | 0b1110 | 0b1000 => 1,
-                    0b0010 | 0b1011 | 0b1101 | 0b0100 => -1,
-                    _ => 0,
-                };
-                let delta = if H::ROTENC_INVERT { -raw_delta } else { raw_delta };
-                self.enc_acc = (self.enc_acc + delta).clamp(-4, 4);
-                if self.enc_acc >= 2 {
-                    self.enc_acc -= 2;
-                    keys |= 1 << 9; // Up
-                } else if self.enc_acc <= -2 {
-                    self.enc_acc += 2;
-                    keys |= 1 << 8; // Down
+                if enc_cur != self.prev_enc_state {
+                    let transition = (self.prev_enc_state << 2) | enc_cur;
+                    self.prev_enc_state = enc_cur;
+                    let raw_delta: i8 = match transition {
+                        0b0001 | 0b0111 | 0b1110 | 0b1000 => 1,
+                        0b0010 | 0b1011 | 0b1101 | 0b0100 => -1,
+                        _ => 0,
+                    };
+                    let delta = if H::ROTENC_INVERT { -raw_delta } else { raw_delta };
+                    self.enc_acc = (self.enc_acc + delta).clamp(-4, 4);
+                    if self.enc_acc >= 2 {
+                        self.enc_acc -= 2;
+                        keys |= 1 << 9; // Up
+                    } else if self.enc_acc <= -2 {
+                        self.enc_acc += 2;
+                        keys |= 1 << 8; // Down
+                    }
                 }
+            }
+        } else {
+            if H::KEY_UP.map_or(false, |p| p.is_low()) {
+                keys |= 1 << 9; // Up / (+)
+            }
+            if H::KEY_DOWN.map_or(false, |p| p.is_low()) {
+                keys |= 1 << 8; // Down / (-)
             }
         }
 

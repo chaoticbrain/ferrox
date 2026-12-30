@@ -207,13 +207,21 @@ pub trait Qx7HalDescriptor: 'static {
     /// Invert S2 (P2) potentiometer.
     const S2_INVERT: bool = false;
 
-    /// Swap S1 and S2 ADC channels (e.g. Jumper T-Pro V2).
+    /// Swap S1 and S2 ADC channels (e.g. Jumper T-Pro V2, Taranis X9D+ pre-'19).
     const SWAP_S1_S2_ADC: bool = false;
+    /// Swap LH (PA2) and LV (PA3) ADC channels (Taranis X9D+ pre-'19 per EdgeTX `x9d+.json`).
+    const SWAP_LH_LV_ADC: bool = false;
 
     /// LCD scan inversions.
     const LCD_VERT_INVERT: bool = true;
     const LCD_HORIZ_INVERT: bool = false;
     const LCD_CONTRAST_OFFSET: i8 = 0;
+    /// True if display is the 212x64 4-bit grayscale SPI3 controller (Taranis X9D+ / X9E).
+    const IS_212X64_GRAY4: bool = false;
+    /// True if backlight uses dual TIM4 channels PD13 (CH2) + PD15 (CH4) (Taranis X9D+).
+    const HAS_DUAL_BACKLIGHT_PD13_PD15: bool = false;
+    /// True if I2C1 has a CAT5137 digital volume pot at address 0x2E (classic X9D+ pre-'19).
+    const HAS_I2C_VOLUME_POT: bool = false;
 
     /// EEPROM pins.
     const EEPROM_SCL: PinDef = PinDef::new(Port::B, 8);
@@ -227,9 +235,16 @@ pub trait Qx7HalDescriptor: 'static {
     const SD_MOSI: PinDef = PinDef::new(Port::B, 15);
     const SD_DETECT: Option<PinDef> = Some(PinDef::new(Port::D, 9));
 
+    /// Whether a quadrature rotary encoder is attached on PE9 / PE{ROTENC_PIN_B}.
+    /// Set `false` on button-only radios (classic X9D+, Jumper T12, T-Lite) to prevent pin collisions.
+    const HAS_ROTARY_ENCODER: bool = true;
     /// Rotary encoder secondary pin (PE10 on RM, PE11 on QX7/Jumper).
     const ROTENC_PIN_B: u8 = 10;
     const ROTENC_INVERT: bool = true;
+
+    /// Optional Up (+) / Down (-) navigation keys for button-only radios (`HAS_ROTARY_ENCODER == false`).
+    const KEY_UP: Option<PinDef> = None;
+    const KEY_DOWN: Option<PinDef> = None;
 
     /// Navigation keys.
     const KEY_ENTER: PinDef = PinDef::new(Port::A, 13);
@@ -341,7 +356,6 @@ impl Qx7HalDescriptor for BoxerHal {
     const SW_SF: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::E, 1));
     const LED_STATUS: Option<PinDef> = Some(PinDef::new(Port::A, 7));
 }
-
 /// RadioMaster Zorro HAL Descriptor.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct ZorroHal;
@@ -373,7 +387,6 @@ impl Qx7HalDescriptor for Tx12Hal {
     };
     const LED_STATUS: Option<PinDef> = Some(PinDef::new(Port::A, 7));
 }
-
 /// FrSky Taranis Q X7 / X7S ACCESS HAL Descriptor.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Qx7Hal;
@@ -498,7 +511,7 @@ impl Qx7HalDescriptor for T12Hal {
     const EXT_RF_TX: ExternalRfTxPin = ExternalRfTxPin::Tim8Ch1nPa7;
 }
 
-/// FrSky Taranis X9D+ HAL Descriptor.
+/// FrSky Taranis X9D+ 2019 HAL Descriptor (STM32F407).
 #[derive(Copy, Clone, Debug, Default)]
 pub struct X9dHal;
 
@@ -508,6 +521,8 @@ impl Qx7HalDescriptor for X9dHal {
     const S2_INVERT: bool = false;
     const LCD_VERT_INVERT: bool = false;
     const LCD_HORIZ_INVERT: bool = false;
+    const IS_212X64_GRAY4: bool = true;
+    const HAS_DUAL_BACKLIGHT_PD13_PD15: bool = true;
     const SW_SE: SwitchDef = SwitchDef::ThreePos {
         high: PinDef::new(Port::E, 14),
         low: PinDef::new(Port::E, 7),
@@ -521,7 +536,7 @@ impl Qx7HalDescriptor for X9dHal {
     const LED_STATUS: Option<PinDef> = None;
 }
 
-/// FrSky Taranis X9E Tray Radio HAL Descriptor.
+/// FrSky Taranis X9E Tray Radio HAL Descriptor (STM32F407).
 #[derive(Copy, Clone, Debug, Default)]
 pub struct X9eHal;
 
@@ -531,6 +546,7 @@ impl Qx7HalDescriptor for X9eHal {
     const S2_INVERT: bool = false;
     const LCD_VERT_INVERT: bool = false;
     const LCD_HORIZ_INVERT: bool = false;
+    const IS_212X64_GRAY4: bool = true;
     const SW_SE: SwitchDef = SwitchDef::ThreePos {
         high: PinDef::new(Port::E, 14),
         low: PinDef::new(Port::E, 7),
@@ -600,6 +616,265 @@ impl Qx7HalDescriptor for Gx12Hal {
     const LED_STATUS: Option<PinDef> = Some(PinDef::new(Port::A, 7));
 }
 
+// ============================================================================
+// STM32F205 (Cortex-M3 @ 120 MHz) Legacy EdgeTX / OpenTX HAL Descriptors
+// Verified pin-by-pin against EdgeTX `targets/taranis/hal.h` & `boards/hw_defs/*.json`
+// ============================================================================
+
+/// FrSky Taranis X9D+ (pre-2019, STM32F205xE) HAL Descriptor.
+/// 212x64 4-bit grayscale SPI3 LCD, 6-button keypad, dual TIM4 backlight, CAT5137 I2C volume,
+/// external JR bay on PA7 (`TIM8_CH1N`) + PD8 power + USART2 telemetry.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct X9dpF2Hal;
+
+impl Qx7HalDescriptor for X9dpF2Hal {
+    const STICK_INVERT: [bool; 4] = [false, true, true, false];
+    const S1_INVERT: bool = false;
+    const S2_INVERT: bool = false;
+    const SWAP_S1_S2_ADC: bool = true; // P1(S1)=PA6, P2(S2)=PB0 per x9d+.json
+    const SWAP_LH_LV_ADC: bool = true; // LH=PA2, LV=PA3 per x9d+.json
+    const LCD_VERT_INVERT: bool = false;
+    const LCD_HORIZ_INVERT: bool = false;
+    const IS_212X64_GRAY4: bool = true;
+    const HAS_DUAL_BACKLIGHT_PD13_PD15: bool = true;
+    const HAS_I2C_VOLUME_POT: bool = true; // CAT5137 @ 0x2E on I2C1
+    const EEPROM_SCL: PinDef = PinDef::new(Port::B, 6);
+    const EEPROM_SDA: PinDef = PinDef::new(Port::B, 7);
+    const EEPROM_WP: PinDef = PinDef::new(Port::B, 9);
+    const HAS_ROTARY_ENCODER: bool = false;
+    const KEY_UP: Option<PinDef> = Some(PinDef::new(Port::E, 10)); // (+)
+    const KEY_DOWN: Option<PinDef> = Some(PinDef::new(Port::E, 11)); // (-)
+    const KEY_ENTER: PinDef = PinDef::new(Port::E, 12);
+    const KEY_EXIT: PinDef = PinDef::new(Port::D, 2);
+    const KEY_PAGE_PREV: PinDef = PinDef::new(Port::D, 7); // MENU
+    const KEY_PAGE_NEXT: PinDef = PinDef::new(Port::D, 3); // PAGE
+    const KEY_SYS: Option<PinDef> = None;
+    const KEY_MDL: Option<PinDef> = None;
+    const KEY_TELE: Option<PinDef> = None;
+    const TRIM_T1: (PinDef, PinDef) = (PinDef::new(Port::E, 4), PinDef::new(Port::E, 3));
+    const TRIM_T2: (PinDef, PinDef) = (PinDef::new(Port::E, 6), PinDef::new(Port::E, 5));
+    const TRIM_T3: (PinDef, PinDef) = (PinDef::new(Port::C, 3), PinDef::new(Port::C, 2));
+    const TRIM_T4: (PinDef, PinDef) = (PinDef::new(Port::C, 1), PinDef::new(Port::C, 13));
+    const SW_SA: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::B, 5),
+        low: PinDef::new(Port::E, 0),
+    };
+    const SW_SB: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 1),
+        low: PinDef::new(Port::E, 2),
+    };
+    const SW_SC: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 15),
+        low: PinDef::new(Port::A, 5),
+    };
+    const SW_SD: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 7),
+        low: PinDef::new(Port::E, 13),
+    };
+    const SW_SE: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::B, 3),
+        low: PinDef::new(Port::B, 4),
+    };
+    const SW_SF: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::E, 14));
+    const SW_SG: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 9),
+        low: PinDef::new(Port::E, 8),
+    };
+    const SW_SH: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::D, 14));
+    const LED_STATUS: Option<PinDef> = None;
+    const INT_RF_PWR: PinDef = PinDef::new(Port::C, 6);
+    const INT_RF_BOOTCMD: Option<PinDef> = None;
+    const EXT_RF_PWR: PinDef = PinDef::new(Port::D, 8);
+    const EXT_RF_TX: ExternalRfTxPin = ExternalRfTxPin::Tim8Ch1nPa7;
+    const TELEMETRY_DIR_TX_HIGH: bool = true;
+}
+
+/// FrSky Taranis Q X7 / X7S ACCST (STM32F205xE) HAL Descriptor (EdgeTX `x7.json`).
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Qx7F2Hal;
+
+impl Qx7HalDescriptor for Qx7F2Hal {
+    const STICK_INVERT: [bool; 4] = [true, false, false, true];
+    const S1_INVERT: bool = false;
+    const S2_INVERT: bool = false;
+    const LCD_VERT_INVERT: bool = false;
+    const LCD_HORIZ_INVERT: bool = true;
+    const EEPROM_SCL: PinDef = PinDef::new(Port::B, 6);
+    const EEPROM_SDA: PinDef = PinDef::new(Port::B, 7);
+    const EEPROM_WP: PinDef = PinDef::new(Port::B, 9);
+    const ROTENC_PIN_B: u8 = 11;
+    const ROTENC_INVERT: bool = false;
+    const KEY_ENTER: PinDef = PinDef::new(Port::E, 10);
+    const KEY_EXIT: PinDef = PinDef::new(Port::D, 2);
+    const KEY_PAGE_PREV: PinDef = PinDef::new(Port::D, 7); // MENU
+    const KEY_PAGE_NEXT: PinDef = PinDef::new(Port::D, 3); // PAGE
+    const KEY_SYS: Option<PinDef> = None;
+    const KEY_MDL: Option<PinDef> = None;
+    const KEY_TELE: Option<PinDef> = None;
+    const SW_SA: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 13),
+        low: PinDef::new(Port::E, 7),
+    };
+    const SW_SB: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::A, 5),
+        low: PinDef::new(Port::E, 15),
+    };
+    const SW_SC: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 0),
+        low: PinDef::new(Port::D, 11),
+    };
+    const SW_SD: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 2),
+        low: PinDef::new(Port::E, 1),
+    };
+    const SW_SF: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::E, 14));
+    const SW_SH: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::D, 14));
+    const LED_STATUS: Option<PinDef> = Some(PinDef::new(Port::C, 4));
+    const INT_RF_PWR: PinDef = PinDef::new(Port::C, 6);
+    const INT_RF_BOOTCMD: Option<PinDef> = None;
+    const EXT_RF_PWR: PinDef = PinDef::new(Port::D, 8);
+    const EXT_RF_TX: ExternalRfTxPin = ExternalRfTxPin::Tim8Ch1nPa7;
+    const TELEMETRY_DIR_TX_HIGH: bool = true;
+}
+
+/// RadioMaster TX12 Mk1 (STM32F205xE) HAL Descriptor (EdgeTX `tx12.json`).
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Tx12F2Hal;
+
+impl Qx7HalDescriptor for Tx12F2Hal {
+    const STICK_INVERT: [bool; 4] = [true, false, false, true];
+    const S1_INVERT: bool = true;
+    const S2_INVERT: bool = true;
+    const LCD_VERT_INVERT: bool = true;
+    const LCD_HORIZ_INVERT: bool = false;
+    const EEPROM_SCL: PinDef = PinDef::new(Port::B, 6);
+    const EEPROM_SDA: PinDef = PinDef::new(Port::B, 7);
+    const EEPROM_WP: PinDef = PinDef::new(Port::B, 9);
+    const KEY_ENTER: PinDef = PinDef::new(Port::A, 13);
+    const KEY_EXIT: PinDef = PinDef::new(Port::B, 3);
+    const KEY_PAGE_PREV: PinDef = PinDef::new(Port::D, 3);
+    const KEY_PAGE_NEXT: PinDef = PinDef::new(Port::D, 7);
+    const KEY_SYS: Option<PinDef> = Some(PinDef::new(Port::B, 4));
+    const KEY_MDL: Option<PinDef> = Some(PinDef::new(Port::E, 11));
+    const KEY_TELE: Option<PinDef> = Some(PinDef::new(Port::D, 2));
+    const SW_SA: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::C, 13));
+    const SW_SB: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::A, 5),
+        low: PinDef::new(Port::E, 15),
+    };
+    const SW_SC: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 0),
+        low: PinDef::new(Port::D, 11),
+    };
+    const SW_SD: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::E, 8));
+    const SW_SE: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 13),
+        low: PinDef::new(Port::E, 7),
+    };
+    const SW_SF: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 2),
+        low: PinDef::new(Port::E, 1),
+    };
+    const LED_STATUS: Option<PinDef> = Some(PinDef::new(Port::B, 1));
+    const INT_RF_PWR: PinDef = PinDef::new(Port::C, 6);
+    const INT_RF_BOOTCMD: Option<PinDef> = None;
+    const INT_RF_UART: InternalRfUart = InternalRfUart::Usart3Pb10Pb11;
+    const EXT_RF_PWR: PinDef = PinDef::new(Port::D, 8);
+    const EXT_RF_TX: ExternalRfTxPin = ExternalRfTxPin::Tim8Ch1nPa7;
+    const TELEMETRY_DIR_TX_HIGH: bool = true;
+}
+
+/// Jumper T12 (STM32F205xE) HAL Descriptor (EdgeTX `t12.json`, 6-button keypad, internal USART3 MPM).
+#[derive(Copy, Clone, Debug, Default)]
+pub struct T12F2Hal;
+
+impl Qx7HalDescriptor for T12F2Hal {
+    const STICK_INVERT: [bool; 4] = [true, false, false, true];
+    const S1_INVERT: bool = false;
+    const S2_INVERT: bool = false;
+    const LCD_VERT_INVERT: bool = true;
+    const LCD_HORIZ_INVERT: bool = false;
+    const EEPROM_SCL: PinDef = PinDef::new(Port::B, 6);
+    const EEPROM_SDA: PinDef = PinDef::new(Port::B, 7);
+    const EEPROM_WP: PinDef = PinDef::new(Port::B, 9);
+    const HAS_ROTARY_ENCODER: bool = false;
+    const KEY_UP: Option<PinDef> = Some(PinDef::new(Port::E, 9));
+    const KEY_DOWN: Option<PinDef> = Some(PinDef::new(Port::E, 11));
+    const KEY_ENTER: PinDef = PinDef::new(Port::E, 10);
+    const KEY_EXIT: PinDef = PinDef::new(Port::D, 2);
+    const KEY_PAGE_PREV: PinDef = PinDef::new(Port::D, 7);
+    const KEY_PAGE_NEXT: PinDef = PinDef::new(Port::D, 3);
+    const KEY_SYS: Option<PinDef> = None;
+    const KEY_MDL: Option<PinDef> = None;
+    const KEY_TELE: Option<PinDef> = None;
+    const SW_SA: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 13),
+        low: PinDef::new(Port::E, 7),
+    };
+    const SW_SB: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::A, 5),
+        low: PinDef::new(Port::E, 15),
+    };
+    const SW_SC: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 0),
+        low: PinDef::new(Port::D, 11),
+    };
+    const SW_SD: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 2),
+        low: PinDef::new(Port::E, 1),
+    };
+    const SW_SE: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::E, 14));
+    const SW_SF: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::D, 14));
+    const LED_STATUS: Option<PinDef> = Some(PinDef::new(Port::C, 4));
+    const INT_RF_PWR: PinDef = PinDef::new(Port::C, 6);
+    const INT_RF_BOOTCMD: Option<PinDef> = None;
+    const INT_RF_UART: InternalRfUart = InternalRfUart::Usart3Pb10Pb11;
+    const EXT_RF_PWR: PinDef = PinDef::new(Port::D, 8);
+    const EXT_RF_TX: ExternalRfTxPin = ExternalRfTxPin::Tim8Ch1nPa7;
+    const TELEMETRY_DIR_TX_HIGH: bool = true;
+}
+
+/// Jumper T-Lite (STM32F205xE) HAL Descriptor (EdgeTX `tlite.json`, 6-button keypad, internal USART3 MPM).
+#[derive(Copy, Clone, Debug, Default)]
+pub struct TLiteF2Hal;
+
+impl Qx7HalDescriptor for TLiteF2Hal {
+    const STICK_INVERT: [bool; 4] = [true, false, false, true];
+    const HAS_S2: bool = false;
+    const LCD_VERT_INVERT: bool = true;
+    const LCD_HORIZ_INVERT: bool = false;
+    const EEPROM_SCL: PinDef = PinDef::new(Port::B, 6);
+    const EEPROM_SDA: PinDef = PinDef::new(Port::B, 7);
+    const EEPROM_WP: PinDef = PinDef::new(Port::B, 9);
+    const HAS_ROTARY_ENCODER: bool = false;
+    const KEY_UP: Option<PinDef> = Some(PinDef::new(Port::E, 9));
+    const KEY_DOWN: Option<PinDef> = Some(PinDef::new(Port::E, 11));
+    const KEY_ENTER: PinDef = PinDef::new(Port::E, 10);
+    const KEY_EXIT: PinDef = PinDef::new(Port::D, 2);
+    const KEY_PAGE_PREV: PinDef = PinDef::new(Port::D, 7);
+    const KEY_PAGE_NEXT: PinDef = PinDef::new(Port::D, 3);
+    const KEY_SYS: Option<PinDef> = None;
+    const KEY_MDL: Option<PinDef> = None;
+    const KEY_TELE: Option<PinDef> = None;
+    const SW_SA: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 13),
+        low: PinDef::new(Port::E, 7),
+    };
+    const SW_SB: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 2),
+        low: PinDef::new(Port::E, 1),
+    };
+    const SW_SC: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::E, 14));
+    const SW_SD: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::D, 14));
+    const LED_STATUS: Option<PinDef> = Some(PinDef::new(Port::B, 1));
+    const INT_RF_PWR: PinDef = PinDef::new(Port::C, 6);
+    const INT_RF_BOOTCMD: Option<PinDef> = Some(PinDef::new(Port::A, 5));
+    const INT_RF_UART: InternalRfUart = InternalRfUart::Usart3Pb10Pb11;
+    const EXT_RF_PWR: PinDef = PinDef::new(Port::D, 8);
+    const EXT_RF_TX: ExternalRfTxPin = ExternalRfTxPin::Tim8Ch1nPa7;
+    const TELEMETRY_DIR_TX_HIGH: bool = true;
+}
+
 /// Dual PCA9555 / TCA9539 I2C2 (PB10 SCL, PB11 SDA) 16-bit GPIO switch expander driver for GX12.
 /// - `0x74`: Primary switches SA..SH (EdgeTX `gx12.json` bit mapping)
 /// - `0x75`: 6 Function Switches SW1..SW6 (bits 0..5, active LOW)
@@ -625,7 +900,7 @@ pub mod pca9555 {
 
             // 0. Release PCA9555/TCA9539 expanders from reset (IO_RESET_GPIO = PE15 HIGH)
             IO_RESET_PIN.enable_clock_and_output(true);
-            cortex_m::asm::delay(168 * 50); // ~50 us settle after reset release
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_US * 50); // ~50 us settle after reset release
 
             // 1. Enable GPIOB (bit 1) and I2C2 (APB1 bit 22) clocks with read-back (ES0182 2.1.13)
             rcc.ahb1enr.modify(|r, w| w.bits(r.bits() | (1 << 1)));
@@ -652,12 +927,12 @@ pub mod pca9555 {
                 w.bits((r.bits() & !((0x03 << 20) | (0x03 << 22))) | (0x02 << 20) | (0x02 << 22))
             });
 
-            // 3. Reset and configure I2C2 for 400 kHz Fast Mode (42 MHz APB1)
+            // 3. Reset and configure I2C2 for 400 kHz Fast Mode
             i2c2.cr1.write(|w| w.bits(1 << 15)); // SWRST = 1
             i2c2.cr1.write(|w| w.bits(0));
-            i2c2.cr2.write(|w| w.bits(42)); // FREQ = 42 MHz
-            i2c2.ccr.write(|w| w.bits((1 << 15) | 35)); // F/S = 1, CCR = 35 (400 kHz)
-            i2c2.trise.write(|w| w.bits(14));
+            i2c2.cr2.write(|w| w.bits(crate::chip::I2C_APB1_MHZ));
+            i2c2.ccr.write(|w| w.bits((1 << 15) | crate::chip::I2C_CCR_400K));
+            i2c2.trise.write(|w| w.bits(crate::chip::I2C_TRISE_400K));
             i2c2.cr1.write(|w| w.bits(1 << 0)); // PE = 1
 
             // 4. Initial read of both switch expander (0x74) and function-switch expander (0x75)
@@ -784,7 +1059,7 @@ pub mod pca9555 {
     #[inline]
     fn pulse_reset() {
         IO_RESET_PIN.set_low();
-        cortex_m::asm::delay(168 * 2); // ~2 us (>= 6 ns datasheet min)
+        cortex_m::asm::delay(crate::chip::CYCLES_PER_US * 2); // ~2 us (>= 6 ns datasheet min)
         IO_RESET_PIN.set_high();
     }
 

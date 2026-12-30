@@ -1,6 +1,46 @@
 use ferrox_core::hal::SystemDriver;
 use stm32f4::stm32f407 as pac;
 
+/// Core & bus clock constants (RM0033 STM32F205 @ 120 MHz vs RM0090 STM32F407 @ 168 MHz).
+#[cfg(feature = "mcu-f205")]
+pub const SYSCLK_HZ: u32 = 120_000_000;
+#[cfg(not(feature = "mcu-f205"))]
+pub const SYSCLK_HZ: u32 = 168_000_000;
+
+/// APB1 peripheral clock (`PPRE1 = /4`: 30 MHz F205, 42 MHz F407).
+pub const APB1_HZ: u32 = SYSCLK_HZ / 4;
+/// APB2 peripheral clock (`PPRE2 = /2`: 60 MHz F205, 84 MHz F407).
+pub const APB2_HZ: u32 = SYSCLK_HZ / 2;
+/// APB1 timer clock (`2 * APB1`: 60 MHz F205, 84 MHz F407).
+pub const TIM_APB1_HZ: u32 = APB1_HZ * 2;
+/// APB2 timer clock (`2 * APB2`: 120 MHz F205, 168 MHz F407).
+pub const TIM_APB2_HZ: u32 = APB2_HZ * 2;
+/// CPU cycles per microsecond (`cortex_m::asm::delay`).
+pub const CYCLES_PER_US: u32 = SYSCLK_HZ / 1_000_000;
+/// CPU cycles per millisecond (`cortex_m::asm::delay`).
+pub const CYCLES_PER_MS: u32 = SYSCLK_HZ / 1_000;
+/// I2C `CR2.FREQ` in MHz (`30` F205, `42` F407).
+pub const I2C_APB1_MHZ: u32 = APB1_HZ / 1_000_000;
+/// I2C 400 kHz Fast Mode (Duty = 0) `CCR = APB1 / (3 * 400 kHz)` (`25` F205, `35` F407).
+pub const I2C_CCR_400K: u32 = APB1_HZ / 1_200_000;
+/// I2C 400 kHz Fast Mode `TRISE = (300 ns * APB1_MHZ) + 1` (`10` F205, `14` F407).
+pub const I2C_TRISE_400K: u32 = (I2C_APB1_MHZ * 300) / 1_000 + 1;
+
+#[cfg(feature = "mcu-f205")]
+const PLL_N: u32 = 240; // 12 MHz / 12 * 240 / 2 = 120 MHz SYSCLK
+#[cfg(not(feature = "mcu-f205"))]
+const PLL_N: u32 = 336; // 12 MHz / 12 * 336 / 2 = 168 MHz SYSCLK
+
+#[cfg(feature = "mcu-f205")]
+const PLL_Q: u32 = 5; // 240 MHz / 5 = 48.000 MHz USB OTG FS
+#[cfg(not(feature = "mcu-f205"))]
+const PLL_Q: u32 = 7; // 336 MHz / 7 = 48.000 MHz USB OTG FS
+
+#[cfg(feature = "mcu-f205")]
+const FLASH_LATENCY: u32 = 3; // RM0033 Table 4: 3 WS for 90 < HCLK <= 120 MHz (2.7-3.6 V)
+#[cfg(not(feature = "mcu-f205"))]
+const FLASH_LATENCY: u32 = 5; // RM0090 Table 10: 5 WS for 150 < HCLK <= 168 MHz (2.7-3.6 V)
+
 pub struct Stm32f4SystemDriver;
 
 impl Stm32f4SystemDriver {
@@ -36,6 +76,16 @@ const EDGETX_FLAVOUR: &str = if cfg!(feature = "board-zorro") {
     "gx12"
 } else if cfg!(feature = "board-at9spro") {
     "at9spro"
+} else if cfg!(feature = "board-x9dp-f2") {
+    "x9d+"
+} else if cfg!(feature = "board-qx7-f2") {
+    "x7"
+} else if cfg!(feature = "board-tx12-f2") {
+    "tx12"
+} else if cfg!(feature = "board-t12-f2") {
+    "t12"
+} else if cfg!(feature = "board-tlite-f2") {
+    "tlite"
 } else {
     "pocket"
 };
@@ -121,7 +171,14 @@ impl SystemDriver for Stm32f4SystemDriver {
     }
 
     fn mcu_name(&self) -> &'static str {
-        "STM32F407VET6"
+        #[cfg(feature = "mcu-f205")]
+        {
+            "STM32F205RET6"
+        }
+        #[cfg(not(feature = "mcu-f205"))]
+        {
+            "STM32F407VET6"
+        }
     }
 
     fn read_uid(&mut self) -> [u8; 12] {
@@ -166,10 +223,14 @@ pub fn init_system_clock() {
         rcc.apb1enr.modify(|r, w| w.bits(r.bits() | (1 << 28)));
         let _ = rcc.apb1enr.read().bits();
 
-        // 2. Set Voltage Scale 1 (VOS = 1, bit 14 in PWR_CR) for 168 MHz
+        // 2. STM32F407 only: Set Voltage Scale 1 (VOS = 1, bit 14 in PWR_CR) for 168 MHz.
+        //    On STM32F205 (RM0033 §5.4.1), bit 14 is RESERVED and must remain 0.
+        #[cfg(not(feature = "mcu-f205"))]
         pwr.cr.modify(|r, w| w.bits(r.bits() | (1 << 14)));
+        #[cfg(feature = "mcu-f205")]
+        let _ = pwr;
 
-        // 3. Enable HSE (12 MHz external crystal on RadioMaster Pocket)
+        // 3. Enable HSE (12 MHz external crystal on Taranis/Q X7/Pocket family)
         rcc.cr.modify(|r, w| w.bits(r.bits() | (1 << 16))); // HSEON
 
         let mut timeout = 100_000u32;
@@ -178,16 +239,15 @@ pub fn init_system_clock() {
         }
 
         if timeout > 0 {
-            // 4. Configure Flash latency: 5 Wait States (LATENCY = 5), enable ICEN, DCEN, PRFTEN
+            // 4. Configure Flash latency (3 WS F205 / 5 WS F407), enable PRFTEN, ICEN, DCEN
             flash
                 .acr
-                .write(|w| w.bits(0x05 | (1 << 8) | (1 << 9) | (1 << 10)));
+                .write(|w| w.bits(FLASH_LATENCY | (1 << 8) | (1 << 9) | (1 << 10)));
 
-            // 5. Configure PLL: HSE (12 MHz) / 12 * 336 / 2 = 168 MHz SYSCLK; / 7 = 48 MHz USB
-            // PLLM = 12 (bits 0..5), PLLN = 336 (bits 6..14), PLLP = 0 (/2, bits 16..17),
-            // PLLSRC = 1 (HSE, bit 22), PLLQ = 7 (bits 24..27)
+            // 5. Configure PLL: HSE (12 MHz) / 12 * PLL_N / 2 = SYSCLK (120 MHz F205 / 168 MHz F407);
+            //    / PLL_Q = exact 48.000 MHz USB OTG FS.
             rcc.pllcfgr
-                .write(|w| w.bits(12 | (336 << 6) | (0 << 16) | (1 << 22) | (7 << 24)));
+                .write(|w| w.bits(12 | (PLL_N << 6) | (0 << 16) | (1 << 22) | (PLL_Q << 24)));
 
             // 6. Enable PLL (PLLON = bit 24)
             rcc.cr.modify(|r, w| w.bits(r.bits() | (1 << 24)));
