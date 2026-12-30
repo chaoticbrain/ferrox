@@ -285,17 +285,14 @@ impl<H: Qx7HalDescriptor> Stm32f4SerialPort<H> {
         }
 
         let baud = baud_rate.clamp(9_600, 2_000_000);
-<<<<<<< HEAD
-        let (brr_apb2, over8_apb2) = ferrox_core::uart::compute_usart_brr(84_000_000, baud);
-        let (brr_apb1, over8_apb1) = ferrox_core::uart::compute_usart_brr(42_000_000, baud);
+        let (brr_apb2, over8_apb2) =
+            ferrox_core::uart::compute_usart_brr(crate::chip::APB2_HZ, baud);
+        let (brr_apb1, over8_apb1) =
+            ferrox_core::uart::compute_usart_brr(crate::chip::APB1_HZ, baud);
         let over8_apb2_bit = if over8_apb2 { 1u32 << 15 } else { 0u32 };
         let over8_apb1_bit = if over8_apb1 { 1u32 << 15 } else { 0u32 };
         let brr_apb2 = brr_apb2 as u32;
         let brr_apb1 = brr_apb1 as u32;
-=======
-        let brr_apb2 = ((crate::chip::APB2_HZ + baud / 2) / baud).clamp(16, 0xFFFF);
-        let brr_apb1 = ((crate::chip::APB1_HZ + baud / 2) / baud).clamp(16, 0xFFFF);
->>>>>>> c7568b7 (feat(stm32f205): add STM32F205 120MHz HAL and legacy targets (X9D+, QX7, TX12, T12, T-Lite))
         let (cr1_extra, cr2_extra) = Self::framing_cr_bits(framing);
 
         let mode = if !external_bay {

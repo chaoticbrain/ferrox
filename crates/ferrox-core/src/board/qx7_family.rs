@@ -503,7 +503,13 @@ macro_rules! impl_qx7_board_profile {
             const HAS_INTERNAL_AFHDS2A: bool = false;
             const HAS_INTERNAL_CRSF: bool = true;
             const HAS_EXTERNAL_MODULE_BAY: bool = true;
-            const MAX_CRSF_BAUD_IDX_FULL: u8 = crate::uart::CRSF_BAUD_5M25;
+            // STM32F205 runs APB1=30MHz / APB2=60MHz: 3.75M is exact (OVER8=1 on APB1, OVER8=0 on APB2),
+            // whereas 5.25M on 30MHz APB1 requires N=5.71 < 8 (impossible per RM0033 §24.3.4).
+            const MAX_CRSF_BAUD_IDX_FULL: u8 = if cfg!(feature = "mcu-f205") {
+                crate::uart::CRSF_BAUD_3M75
+            } else {
+                crate::uart::CRSF_BAUD_5M25
+            };
             const MAX_CRSF_BAUD_IDX_HALF: u8 = crate::uart::CRSF_BAUD_3M75;
             const HAS_EXTERNAL_FULL_DUPLEX_UART: bool =
                 <$spec as Qx7FamilyProfile>::HAS_EXTERNAL_FULL_DUPLEX_UART;
