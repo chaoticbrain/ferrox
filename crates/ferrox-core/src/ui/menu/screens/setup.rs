@@ -1323,6 +1323,14 @@ pub fn update_rx_setup(
         );
     #[cfg(not(feature = "dsm-fwd-prog"))]
     let has_mpm_dsm_tools = false;
+    #[cfg(any(
+        feature = "rx-cfg-access",
+        feature = "rx-cfg-frsky-gyro",
+        feature = "rx-cfg-hott"
+    ))]
+    #[allow(unused_variables)]
+    let (rx_tools, rx_tool_count) =
+        crate::rx_config::available_tools_for_model(&storage.active_model);
 
     #[derive(Copy, Clone, PartialEq, Eq)]
     enum MpmRow {
@@ -1342,9 +1350,15 @@ pub fn update_rx_setup(
         Failsafe,
         #[cfg(feature = "dsm-fwd-prog")]
         DsmTools,
+        #[cfg(any(
+            feature = "rx-cfg-access",
+            feature = "rx-cfg-frsky-gyro",
+            feature = "rx-cfg-hott"
+        ))]
+        RxTool(u8),
     }
 
-    let mut mpm_rows = [MpmRow::Proto; 15];
+    let mut mpm_rows = [MpmRow::Proto; 17];
     let mut mpm_row_count = 0usize;
     {
         let mut push = |r: MpmRow| {
@@ -1372,6 +1386,14 @@ pub fn update_rx_setup(
         #[cfg(feature = "dsm-fwd-prog")]
         if has_mpm_dsm_tools {
             push(MpmRow::DsmTools);
+        }
+        #[cfg(any(
+            feature = "rx-cfg-access",
+            feature = "rx-cfg-frsky-gyro",
+            feature = "rx-cfg-hott"
+        ))]
+        for ti in 0..rx_tool_count {
+            push(MpmRow::RxTool(ti as u8));
         }
         let _ = has_mpm_dsm_tools;
     }
@@ -1794,6 +1816,25 @@ pub fn update_rx_setup(
                         crate::dsm::start_forward_prog();
                         buzzer.click();
                         return;
+                    }
+                    #[cfg(any(
+                        feature = "rx-cfg-access",
+                        feature = "rx-cfg-frsky-gyro",
+                        feature = "rx-cfg-hott"
+                    ))]
+                    Some(MpmRow::RxTool(ti)) => {
+                        if let Some(kind) = rx_tools.get(ti as usize).and_then(|&k| k) {
+                            ctrl.sub_idx = ctrl.selected_item;
+                            ctrl.state = MenuState::RxConfig;
+                            ctrl.return_state = MenuState::RxSetup;
+                            ctrl.selected_item = 0;
+                            ctrl.scroll_offset = 0;
+                            ctrl.editing = false;
+                            ctrl.waiting_release = true;
+                            crate::rx_config::open_tool(kind, crate::time::millis());
+                            buzzer.click();
+                            return;
+                        }
                     }
                     _ => {}
                 },
@@ -2390,6 +2431,25 @@ pub fn update_rx_setup(
                             idx == ctrl.selected_item,
                             "DSM Tools:",
                             Some("[Fwd Prog]"),
+                        );
+                    }
+                    #[cfg(any(
+                        feature = "rx-cfg-access",
+                        feature = "rx-cfg-frsky-gyro",
+                        feature = "rx-cfg-hott"
+                    ))]
+                    MpmRow::RxTool(ti) => {
+                        let lbl = rx_tools
+                            .get(ti as usize)
+                            .and_then(|&k| k)
+                            .map(|k| k.menu_label())
+                            .unwrap_or("[RX Config]");
+                        widgets::draw_list_row_right(
+                            lcd,
+                            slot,
+                            idx == ctrl.selected_item,
+                            lbl,
+                            Some(">"),
                         );
                     }
                 }

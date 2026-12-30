@@ -12,6 +12,12 @@ pub mod model;
 pub mod multiswitch;
 #[cfg(feature = "rf-pxx2")]
 pub mod pxx2;
+#[cfg(any(
+    feature = "rx-cfg-access",
+    feature = "rx-cfg-frsky-gyro",
+    feature = "rx-cfg-hott"
+))]
+pub mod rx_config;
 pub mod setup;
 #[cfg(any(feature = "soaring", test))]
 pub mod soaring;
