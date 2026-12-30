@@ -1,0 +1,196 @@
+name: Build Firmware Matrix
+
+on:
+  workflow_call:
+    inputs:
+      include-hex:
+        description: Also generate Intel HEX (.hex) images alongside .bin and .elf.
+        required: false
+        type: boolean
+        default: false
+      artifact-name:
+        description: Name for the merged firmware artifact bundle.
+        required: true
+        type: string
+      retention-days:
+        description: Artifact retention days for the merged bundle.
+        required: false
+        type: number
+        default: 7
+    outputs:
+      artifact-name:
+        description: Name of the uploaded merged firmware bundle.
+        value: ${{ jobs.package.outputs.artifact-name }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: f0
+            family: f0
+            target: thumbv6m-none-eabi
+            boards: "i6s i6x"
+          - shard: f4-group-1
+            family: f4
+            target: thumbv7em-none-eabihf
+            boards: "pocket boxer zorro"
+          - shard: f4-group-2
+            family: f4
+            target: thumbv7em-none-eabihf
+            boards: "tx12 qx7 tprov2"
+          - shard: f4-group-3
+            family: f4
+            target: thumbv7em-none-eabihf
+            boards: "t12 x9d x9e"
+          - shard: f4-group-4
+            family: f4
+            target: thumbv7em-none-eabihf
+            boards: "at9spro gx12"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Rust toolchain & cache
+        uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.target }}
+          components: llvm-tools-preview
+          cache-key: fw-${{ matrix.shard }}
+
+      - name: Build & package shard boards
+        env:
+          FAMILY: ${{ matrix.family }}
+          TARGET: ${{ matrix.target }}
+          BOARDS: ${{ matrix.boards }}
+          SHARD: ${{ matrix.shard }}
+          INCLUDE_HEX: ${{ inputs.include-hex }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+
+          SYSROOT="$(rustc --print sysroot)"
+          HOST_TRIPLE="$(rustc -vV | awk '/^host:/ {print $2}')"
+          LLVM_BIN="${SYSROOT}/lib/rustlib/${HOST_TRIPLE}/bin"
+          LLVM_OBJCOPY="${LLVM_BIN}/llvm-objcopy"
+          LLVM_SIZE="${LLVM_BIN}/llvm-size"
+
+          SIZES_FILE="artifacts/.sizes-${SHARD}.tsv"
+          : > "${SIZES_FILE}"
+
+          if [[ "${FAMILY}" == "f0" ]]; then
+            for board in ${BOARDS}; do
+              pkg="ferrox-${board}"
+              echo "::group::Building ${pkg} (${TARGET})"
+              cargo build --release -p "${pkg}" --target "${TARGET}"
+              elf="target/${TARGET}/release/${pkg}"
+              "${LLVM_OBJCOPY}" -O binary "${elf}" "artifacts/${pkg}.bin"
+              if [[ "${INCLUDE_HEX}" == "true" ]]; then
+                "${LLVM_OBJCOPY}" -O ihex "${elf}" "artifacts/${pkg}.hex"
+              fi
+              cp "${elf}" "artifacts/${pkg}.elf"
+
+              read -r text data bss < <("${LLVM_SIZE}" "${elf}" | awk 'NR==2 {print $1, $2, $3}')
+              flash=$((text + data))
+              ram=$((data + bss))
+              bin_bytes=$(wc -c < "artifacts/${pkg}.bin")
+              printf "%s\t%s\t%d\t%d\t%d\t-\n" "${pkg}" "${TARGET}" "${flash}" "${ram}" "${bin_bytes}" >> "${SIZES_FILE}"
+              echo "::endgroup::"
+            done
+          else
+            for board in ${BOARDS}; do
+              echo "::group::Building ferrox-${board} (${TARGET})"
+              cargo build --release -p ferrox-f4 --no-default-features --features "${board},full" --target "${TARGET}"
+              elf="target/${TARGET}/release/ferrox-f4"
+              "${LLVM_OBJCOPY}" -O binary "${elf}" "artifacts/ferrox-${board}.bin"
+              if [[ "${INCLUDE_HEX}" == "true" ]]; then
+                "${LLVM_OBJCOPY}" -O ihex "${elf}" "artifacts/ferrox-${board}.hex"
+              fi
+              cp "${elf}" "artifacts/ferrox-${board}.elf"
+
+              read -r text data bss < <("${LLVM_SIZE}" "${elf}" | awk 'NR==2 {print $1, $2, $3}')
+              flash=$((text + data))
+              ram=$((data + bss))
+              bin_bytes=$(wc -c < "artifacts/ferrox-${board}.bin")
+
+              ./tools/build-sd-bin.sh "${board}" "artifacts/ferrox-${board}-sd.bin"
+              sd_bytes=$(wc -c < "artifacts/ferrox-${board}-sd.bin")
+              printf "ferrox-%s\t%s\t%d\t%d\t%d\t%d\n" "${board}" "${TARGET}" "${flash}" "${ram}" "${bin_bytes}" "${sd_bytes}" >> "${SIZES_FILE}"
+              echo "::endgroup::"
+            done
+          fi
+
+      - name: Upload shard artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: firmware-shard-${{ matrix.shard }}
+          path: artifacts/
+          include-hidden-files: true
+          retention-days: 1
+
+  package:
+    name: Package & Footprint Summary
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact-name: ${{ inputs.artifact-name }}
+    steps:
+      - name: Download all shard artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: firmware-shard-*
+          merge-multiple: true
+          path: bundle
+
+      - name: Generate checksums & job summary
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          # Render firmware footprint table to GitHub Step Summary
+          {
+            echo "### Firmware Footprints"
+            echo ""
+            echo "| Board | Target | Flash (B) | RAM (B) | \`.bin\` (B) | \`-sd.bin\` (B) |"
+            echo "|---|---|---:|---:|---:|---:|"
+            cat bundle/.sizes-*.tsv | sort | while IFS=$'\t' read -r board target flash ram bin_b sd_b; do
+              printf "| \`%s\` | \`%s\` | %s | %s | %s | %s |\n" "${board}" "${target}" "${flash}" "${ram}" "${bin_b}" "${sd_b}"
+            done
+            echo ""
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          rm -f bundle/.sizes-*.tsv
+
+          (
+            cd bundle
+            files=( *.bin *.hex *.elf )
+            sha256sum "${files[@]}" > sha256sums.txt
+          )
+
+          {
+            echo "<details>"
+            echo "<summary>SHA-256 Checksums ($(wc -l < bundle/sha256sums.txt) files)</summary>"
+            echo ""
+            echo '```'
+            cat bundle/sha256sums.txt
+            echo '```'
+            echo "</details>"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload merged firmware bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: bundle/
+          retention-days: ${{ inputs.retention-days }}

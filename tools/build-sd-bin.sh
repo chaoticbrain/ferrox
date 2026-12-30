@@ -41,9 +41,19 @@ if ! command -v cargo >/dev/null 2>&1; then
     exit 1
 fi
 
-if ! cargo objcopy --help >/dev/null 2>&1; then
-    echo "Error: 'cargo-objcopy' not installed. Run:" >&2
-    echo "  cargo install cargo-binutils && rustup component add llvm-tools-preview" >&2
+LLVM_OBJCOPY=""
+if command -v rustc >/dev/null 2>&1; then
+    SYSROOT="$(rustc --print sysroot)"
+    HOST_TRIPLE="$(rustc -vV | awk '/^host:/ {print $2}')"
+    CANDIDATE="${SYSROOT}/lib/rustlib/${HOST_TRIPLE}/bin/llvm-objcopy"
+    if [[ -x "${CANDIDATE}" ]]; then
+        LLVM_OBJCOPY="${CANDIDATE}"
+    fi
+fi
+
+if [[ -z "${LLVM_OBJCOPY}" ]] && ! cargo objcopy --help >/dev/null 2>&1; then
+    echo "Error: neither 'llvm-objcopy' (from llvm-tools-preview) nor 'cargo-objcopy' found." >&2
+    echo "  Run: rustup component add llvm-tools-preview" >&2
     exit 1
 fi
 
@@ -54,14 +64,27 @@ APP_BIN="${TMP_DIR}/app.bin"
 PAD_BIN="${TMP_DIR}/pad32k.bin"
 
 echo "Building ferrox-${BOARD} (edgetx-bootloader @ 0x08008000)..."
-cargo objcopy \
-    -p ferrox-f4 \
-    --bin ferrox-f4 \
-    --release \
-    --target thumbv7em-none-eabihf \
-    --no-default-features \
-    --features "${BOARD},full,edgetx-bootloader" \
-    -- -O binary "${APP_BIN}"
+if [[ -n "${LLVM_OBJCOPY}" ]]; then
+    cargo build \
+        -p ferrox-f4 \
+        --bin ferrox-f4 \
+        --release \
+        --target thumbv7em-none-eabihf \
+        --no-default-features \
+        --features "${BOARD},full,edgetx-bootloader"
+    "${LLVM_OBJCOPY}" -O binary \
+        "target/thumbv7em-none-eabihf/release/ferrox-f4" \
+        "${APP_BIN}"
+else
+    cargo objcopy \
+        -p ferrox-f4 \
+        --bin ferrox-f4 \
+        --release \
+        --target thumbv7em-none-eabihf \
+        --no-default-features \
+        --features "${BOARD},full,edgetx-bootloader" \
+        -- -O binary "${APP_BIN}"
+fi
 
 # EdgeTX Bootloader seeks 32,768 bytes into the .bin before validating the
 # Cortex-M vector table (initial SP in 0x20000000.. and Reset_Handler in 0x08008000..).
