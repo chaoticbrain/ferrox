@@ -259,7 +259,10 @@ pub fn format_sensor_value(
     let is_crsf = false;
     #[cfg(not(any(feature = "rf-crsf", test)))]
     let _ = is_crsf;
-    let is_db_rssi = matches!(proto, RfProtocol::Mpm | RfProtocol::Cc2500);
+    let is_db_rssi = matches!(
+        proto,
+        RfProtocol::Mpm | RfProtocol::Cc2500 | RfProtocol::Pxx2
+    );
     #[cfg(any(feature = "rf-crsf", test))]
     let ct = crsf::get_telemetry();
     #[cfg(feature = "advanced-telem")]
@@ -990,6 +993,18 @@ pub fn format_sensor_value(
                 };
                 return ReadingMeta::new(len, stale, false);
             }
+            #[cfg(feature = "rf-pxx2")]
+            if proto == RfProtocol::Pxx2 {
+                let mt = crate::rf::pxx2::get_telemetry();
+                let (has, stale) = check_sensor_status(mt.last_rssi_ms, now_ms, mt.connected);
+                let len = if has {
+                    format_fixed(mt.tx_lqi.min(100) as i32, 0, 0, false, SignMode::None, "%", buf)
+                        .len()
+                } else {
+                    write_str("---%", buf)
+                };
+                return ReadingMeta::new(len, stale, false);
+            }
             #[cfg(any(feature = "rf-cc2500", feature = "rf-mpm"))]
             if matches!(proto, RfProtocol::Mpm | RfProtocol::Cc2500) {
                 let mt = crate::rf::mpm::get_telemetry();
@@ -1281,7 +1296,10 @@ pub fn render(
         return;
     }
 
-    let is_db_rssi = matches!(proto, RfProtocol::Mpm | RfProtocol::Cc2500);
+    let is_db_rssi = matches!(
+        proto,
+        RfProtocol::Mpm | RfProtocol::Cc2500 | RfProtocol::Pxx2
+    );
     let (rxv_has, rxv_stale) =
         check_sensor_status(telem.last_rx_voltage_ms, now_ms, telem.connected);
 
