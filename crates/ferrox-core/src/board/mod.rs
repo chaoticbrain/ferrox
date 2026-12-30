@@ -352,6 +352,8 @@ pub trait BoardProfile: Copy + Clone + 'static {
     const VBAT_WARN_MIN_DECI: u8 = 40;
     const VBAT_WARN_MAX_DECI: u8 = 50;
     const VBAT_WARN_DEFAULT_DECI: u8 = 44;
+    /// Optional fixed full-scale battery gauge ceiling in mV (`0` = derive from warn threshold).
+    const VBAT_GAUGE_MAX_MV: u16 = 0;
 
     // RF Protocol & Bay Capabilities
     const HAS_INTERNAL_AFHDS2A: bool;

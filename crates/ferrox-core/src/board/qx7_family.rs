@@ -324,6 +324,10 @@ pub trait Qx7FamilyProfile: Copy + Clone + 'static {
     const HAS_ROTARY_ENCODER: bool = true;
     const DISPLAY_WIDTH: usize = 128;
     const DISPLAY_HEIGHT: usize = 64;
+    const VBAT_WARN_MIN_DECI: u8 = 58;
+    const VBAT_WARN_MAX_DECI: u8 = 80;
+    const VBAT_WARN_DEFAULT_DECI: u8 = 66;
+    const VBAT_GAUGE_MAX_MV: u16 = 0;
     const BAY_CONNECTOR: crate::board::BayConnectorKind = crate::board::BayConnectorKind::Jr5Pin;
     const HAS_EXTERNAL_FULL_DUPLEX_UART: bool = true;
 }
@@ -371,9 +375,10 @@ macro_rules! impl_qx7_board_profile {
             const HAS_SOFT_POWER_LATCH: bool = true;
             const ALLOW_CANCEL_HOLD_TIMER_RESET: bool = false;
 
-            const VBAT_WARN_MIN_DECI: u8 = 58;
-            const VBAT_WARN_MAX_DECI: u8 = 80;
-            const VBAT_WARN_DEFAULT_DECI: u8 = 66;
+            const VBAT_WARN_MIN_DECI: u8 = <$spec as Qx7FamilyProfile>::VBAT_WARN_MIN_DECI;
+            const VBAT_WARN_MAX_DECI: u8 = <$spec as Qx7FamilyProfile>::VBAT_WARN_MAX_DECI;
+            const VBAT_WARN_DEFAULT_DECI: u8 = <$spec as Qx7FamilyProfile>::VBAT_WARN_DEFAULT_DECI;
+            const VBAT_GAUGE_MAX_MV: u16 = <$spec as Qx7FamilyProfile>::VBAT_GAUGE_MAX_MV;
 
             const MAIN_MENU_ITEMS: &'static [MainMenuItem] = &[
                 MainMenuItem::ModelSelect,

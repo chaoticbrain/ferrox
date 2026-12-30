@@ -29,7 +29,7 @@ This matrix lists verification status, physical controls, RF routing, and deferr
 | **FrSky Taranis Q X7 / X7S ACCST (`qx7-f2`)** | Experimental | STM32F205 (`120 MHz`), 128x64 LCD + Roller | 4 sticks, `SA..SD`, `SF`, `SH`, `S1/S2` | Legacy XJT (use external bay) | 5-pin JR (`PA7` TIM8_CH1N / S.Port `USART2`) | `thumbv7m-none-eabi`, `I2C1 PB6/PB7`, OpenTX/EdgeTX SD flavour `x7` |
 | **RadioMaster TX12 Mk1 (`tx12-f2`)** | Experimental | STM32F205 (`120 MHz`), 128x64 LCD + Roller | 4 sticks, `SA..SF`, `S1/S2` | CC2500 / 4-in-1 MPM (`USART3`, `PC6` PWR) | 5-pin JR (`PA7` TIM8_CH1N / S.Port `USART2`) | `thumbv7m-none-eabi`, OpenTX/EdgeTX SD flavour `tx12` |
 | **Jumper T12 (`t12-f2`)** | Experimental | STM32F205 (`120 MHz`), 128x64 LCD + 6-Key | 4 sticks, `SA..SF`, `S1/S2` | CC2500 / 4-in-1 MPM (`USART3`, `PC6` PWR) | 5-pin JR (`PA7` TIM8_CH1N / S.Port `USART2`) | `thumbv7m-none-eabi`, button-only navigation (no roller), SD flavour `t12` |
-| **Jumper T-Lite (`tlite-f2`)** | Experimental | STM32F205 (`120 MHz`), 128x64 LCD + 6-Key | 4 sticks, `SA..SD` | 4-in-1 MPM (`USART3`, `PC6` PWR, `PA5` BOOT) | 8-pin Nano (`PA7` TIM8_CH1N / S.Port `USART2`) | `thumbv7m-none-eabi`, button-only navigation (no roller), SD flavour `tlite` |
+| **Jumper T-Lite V1 (`tlite-f2`)** | Experimental | STM32F205 (`120 MHz`), 128x64 LCD + 6-Key | 4 sticks, `SA..SD` | 4-in-1 MPM (`USART3`, `PC6` PWR, `PA5` BOOT) | 8-pin Nano (`PA7` TIM8_CH1N / S.Port `USART2`) | `thumbv7m-none-eabi`, 1S 18650 battery warning (`3.3–4.4V`, default `3.6V`), button-only nav, SD flavour `tlite` (T-Lite V2 uses STM32F4) |
 
 ---
 
