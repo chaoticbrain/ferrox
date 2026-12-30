@@ -227,18 +227,33 @@ impl<H: Qx7HalDescriptor> SpiSdCard<H> {
             self.spi_transfer_byte(0xFF);
         }
 
+        // Read CSD capacity at the safe low init clock before switching SPI2 to 10.5 MHz
+        self.sector_count = self.read_csd_sector_count().unwrap_or(0);
+
         // 11. Switch SPI2 to high speed: APB1 / 4 = 42MHz / 4 = 10.5 MHz (BR = 0b001)
         spi2.cr1
             .modify(|r, w| unsafe { w.bits((r.bits() & !(0x07 << 3)) | (0b001 << 3)) });
 
         self.is_initialized = true;
-        self.sector_count = self.read_csd_sector_count().unwrap_or(0);
+        if self.sector_count == 0 {
+            self.sector_count = self.read_csd_sector_count().unwrap_or(0);
+        }
         true
+    }
+
+    /// Re-query CSD capacity on an already-initialized card (e.g. if initial CMD9 missed).
+    pub fn refresh_sector_count(&mut self) -> u32 {
+        if self.sector_count == 0 && self.is_initialized {
+            self.sector_count = self.read_csd_sector_count().unwrap_or(0);
+        }
+        self.sector_count
     }
 
     /// Read the 16-byte CSD register via `CMD9` (`SEND_CSD`) and return capacity in 512-byte sectors.
     fn read_csd_sector_count(&self) -> Option<u32> {
-        if self.send_cmd(9, 0, 0xFF) != 0x00 {
+        let _ = self.wait_ready();
+        // CMD9 (arg=0) valid CRC7 = 0xAF
+        if self.send_cmd(9, 0, 0xAF) != 0x00 {
             self.cs_high();
             self.spi_transfer_byte(0xFF);
             return None;

@@ -487,8 +487,12 @@ impl<H: Qx7HalDescriptor> StorageBus for PocketEepromI2cBus<H> {
     }
 
     fn sd_sector_count(&mut self) -> u32 {
-        if self.sd_card.sector_count() == 0 && !self.using_sd {
-            let _ = self.sd_card.init();
+        if self.sd_card.sector_count() == 0 {
+            if self.using_sd {
+                let _ = self.sd_card.refresh_sector_count();
+            } else {
+                let _ = self.sd_card.init();
+            }
         }
         self.sd_card.sector_count()
     }

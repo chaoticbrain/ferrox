@@ -200,14 +200,20 @@ unsafe fn ep0_arm_out() {
     // STUPCNT = 3, PKTCNT = 1, XFRSIZ = 64
     reg_write(doeptsiz(0), (3 << 29) | (1 << 19) | 64);
     let cur = reg_read(doepctl(0));
-    reg_write(doepctl(0), cur | EPCTL_EPENA | EPCTL_CNAK);
+    reg_write(
+        doepctl(0),
+        (cur & !(EPCTL_STALL | (1 << 30))) | EPCTL_EPENA | EPCTL_CNAK,
+    );
 }
 
 unsafe fn ep2_arm_out() {
     // PKTCNT = 1, XFRSIZ = 64
     reg_write(doeptsiz(2), (1 << 19) | (CDC_PACKET_SIZE as u32));
     let cur = reg_read(doepctl(2));
-    reg_write(doepctl(2), cur | EPCTL_EPENA | EPCTL_CNAK);
+    reg_write(
+        doepctl(2),
+        (cur & !(EPCTL_STALL | (1 << 30))) | EPCTL_EPENA | EPCTL_CNAK,
+    );
 }
 
 unsafe fn ep_in_send(ep: u8, data: &[u8]) -> bool {
@@ -262,10 +268,15 @@ unsafe fn ep0_stall() {
     CONTROL_STAGE = ControlStage::Idle;
     EP_IN_BUSY[0] = false;
     let in0 = reg_read(diepctl(0));
-    reg_write(diepctl(0), in0 | EPCTL_STALL);
+    reg_write(diepctl(0), (in0 & !(EPCTL_EPENA | (1 << 30))) | EPCTL_STALL);
     let out0 = reg_read(doepctl(0));
-    reg_write(doepctl(0), out0 | EPCTL_STALL);
-    ep0_arm_out();
+    reg_write(
+        doepctl(0),
+        (out0 & !(EPCTL_EPENA | (1 << 30))) | EPCTL_STALL,
+    );
+    // Keep STUPCNT=3 armed so DWC2 accepts the next SETUP packet (which auto-clears STALL)
+    // without re-enabling EP0 OUT while STALL is active.
+    reg_write(doeptsiz(0), (3 << 29) | (1 << 19) | 64);
 }
 
 unsafe fn configure_endpoints_for_mode(mode: UsbMode) {
@@ -355,15 +366,26 @@ impl UsbDriver for Stm32f4UsbDriver {
 
             if usb_mode == UsbMode::Off {
                 if (rcc.ahb2enr.read().bits() & (1 << 7)) != 0 {
-                    // Soft-disconnect D+ pull-up before gating clock
+                    // Soft-disconnect D+ pull-up long enough for host detach (>= 20 ms SE0)
                     let dctl = reg_read(OTG_DCTL);
                     reg_write(OTG_DCTL, dctl | (1 << 1));
                     reg_write(OTG_GAHBCFG, 0);
-                    cortex_m::asm::delay(168_000 * 5);
+                    (&*pac::IWDG::ptr()).kr.write(|w| w.bits(0xAAAA));
+                    cortex_m::asm::delay(168_000 * 20);
                 }
                 rcc.ahb2enr.modify(|r, w| w.bits(r.bits() & !(1 << 7)));
                 let _ = rcc.ahb2enr.read().bits();
                 return;
+            }
+
+            // If OTG_FS was already active (mode switch or bootloader state), hold soft-disconnect
+            // for >= 25 ms so the USB host registers a clean detach before re-enumeration.
+            if (rcc.ahb2enr.read().bits() & (1 << 7)) != 0 {
+                let dctl = reg_read(OTG_DCTL);
+                reg_write(OTG_DCTL, dctl | (1 << 1));
+                reg_write(OTG_GAHBCFG, 0);
+                (&*pac::IWDG::ptr()).kr.write(|w| w.bits(0xAAAA));
+                cortex_m::asm::delay(168_000 * 25);
             }
 
             // 1. Enable GPIOA (AHB1 bit 0) and OTG_FS (AHB2 bit 7) with read-back delay (ES0182 §2.1.13)
@@ -397,8 +419,9 @@ impl UsbDriver for Stm32f4UsbDriver {
             rcc.ahb2rstr.modify(|r, w| w.bits(r.bits() & !(1 << 7)));
             let _ = rcc.ahb2rstr.read().bits();
 
-            // 4. Ungate PHY clock and wait for AHB master idle
+            // 4. Ungate PHY clock and select internal FS PHY (PHYSEL=1) before CSRST (RM0090 §34.17.1)
             reg_write(OTG_PCGCCTL, 0);
+            reg_write(OTG_GUSBCFG, 1 << 6);
             let mut timeout = 200_000u32;
             while (reg_read(OTG_GRSTCTL) & (1 << 31)) == 0 && timeout > 0 {
                 timeout -= 1;
@@ -415,17 +438,20 @@ impl UsbDriver for Stm32f4UsbDriver {
                 timeout -= 1;
             }
 
-            // 6. Activate FS transceiver with NOVBUSSENS=1 (RM0090 §34.17.13)
+            // 6. Keep D+ disconnected (SDIS=1), then activate FS transceiver with NOVBUSSENS=1
+            //    (RM0090 §34.16.12: PWRDWN=1 wakes the 48 MHz PHY clock needed for FIFO flushes,
+            //    while SDIS=1 keeps the D+ pull-up detached until all registers/IRQs are ready).
+            reg_write(OTG_DCTL, 1 << 1);
             reg_write(OTG_GCCFG, (1 << 16) | (1 << 21));
 
             // 7. Force Device Mode (FDMOD=1), PHYSEL=1, TRDT=6 (for 168 MHz HCLK, RM0090 Table 218)
             reg_write(OTG_GUSBCFG, (1 << 30) | (6 << 10) | (1 << 6));
-            // RM0090 §34.17.3: wait >= 25 ms after forcing device mode
+            // RM0090 §34.17.3: wait >= 25 ms after forcing device mode (D+ remains detached via SDIS=1)
+            (&*pac::IWDG::ptr()).kr.write(|w| w.bits(0xAAAA));
             cortex_m::asm::delay(168_000 * 30);
 
-            // 8. Device configuration: Full-Speed (DSPD = 0b11), non-zero-length status OUT handshake = 0
+            // 8. Device configuration: Full-Speed (DSPD = 0b11), keep SDIS=1 during FIFO/IRQ setup
             reg_write(OTG_DCFG, 0x03);
-            // Soft disconnect while configuring FIFOs
             reg_write(OTG_DCTL, 1 << 1);
 
             // 9. Configure RX & TX FIFOs (total = 272 <= 320 words)
@@ -438,7 +464,11 @@ impl UsbDriver for Stm32f4UsbDriver {
             flush_tx_fifos();
             flush_rx_fifo();
 
-            // 10. Clear pending interrupts and unmask device events
+            // 10. Clear pending endpoint/global interrupts and unmask device events
+            for ep in 0..4u8 {
+                reg_write(diepint(ep), 0xFF);
+                reg_write(doepint(ep), 0xFF);
+            }
             reg_write(OTG_GINTSTS, 0xFFFF_FFFF);
             reg_write(OTG_DIEPMSK, EPINT_XFRC);
             reg_write(OTG_DOEPMSK, EPINT_XFRC | DOEPINT_STUP);
@@ -449,13 +479,13 @@ impl UsbDriver for Stm32f4UsbDriver {
             );
             reg_write(OTG_GAHBCFG, 1 << 0); // Global interrupt enable
 
-            // 11. Set NVIC priority (below SysTick/USART2) and unmask OTG_FS IRQ
+            // 11. Set NVIC priority (below SysTick/USART2) and unmask OTG_FS IRQ before attaching D+
             let mut cp = cortex_m::peripheral::Peripherals::steal();
             cp.NVIC.set_priority(pac::Interrupt::OTG_FS, 0x50);
             cortex_m::peripheral::NVIC::unpend(pac::Interrupt::OTG_FS);
             cortex_m::peripheral::NVIC::unmask(pac::Interrupt::OTG_FS);
 
-            // 12. Clear SDIS to attach D+ pull-up and trigger host enumeration
+            // 12. Clear SDIS to attach the internal 1.5 kOhm D+ pull-up and trigger host enumeration
             reg_write(OTG_DCTL, 0);
         }
     }
@@ -670,6 +700,10 @@ fn OTG_FS() {
             flush_rx_fifo();
 
             for ep in 0..4u8 {
+                let in_ctl = reg_read(diepctl(ep));
+                reg_write(diepctl(ep), (in_ctl & !(EPCTL_STALL | EPCTL_EPENA | (1 << 30))) | EPCTL_SNAK);
+                let out_ctl = reg_read(doepctl(ep));
+                reg_write(doepctl(ep), (out_ctl & !(EPCTL_STALL | EPCTL_EPENA | (1 << 30))) | EPCTL_SNAK);
                 reg_write(diepint(ep), 0xFF);
                 reg_write(doepint(ep), 0xFF);
             }
@@ -754,8 +788,10 @@ fn OTG_FS() {
             }
         }
 
-        // 4. OUT Endpoint Interrupts
-        if (gintsts & GINT_OEPINT) != 0 {
+        // 4. OUT Endpoint Interrupts (re-read GINTSTS after draining RXFLVL so SETUP/XFRC
+        //    latched during FIFO pop are serviced immediately on the same ISR entry)
+        let gintsts_ep = reg_read(OTG_GINTSTS);
+        if ((gintsts | gintsts_ep) & GINT_OEPINT) != 0 {
             let oep_bits = (reg_read(OTG_DAINT) >> 16) & 0xFFFF;
 
             if (oep_bits & (1 << 0)) != 0 {
@@ -815,7 +851,7 @@ fn OTG_FS() {
         }
 
         // 5. IN Endpoint Interrupts
-        if (gintsts & GINT_IEPINT) != 0 {
+        if ((gintsts | gintsts_ep) & GINT_IEPINT) != 0 {
             let iep_bits = reg_read(OTG_DAINT) & 0xFFFF;
 
             for ep in 0..4u8 {
