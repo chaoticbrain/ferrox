@@ -69,7 +69,7 @@ const EDGETX_FLAVOUR: &str = if cfg!(feature = "board-zorro") {
 } else if cfg!(feature = "board-t12") {
     "t12"
 } else if cfg!(feature = "board-x9d") {
-    "x9d"
+    "x9d+2019"
 } else if cfg!(feature = "board-x9e") {
     "x9e"
 } else if cfg!(feature = "board-gx12") {

@@ -30,6 +30,9 @@ impl Qx7FamilyProfile for T12Spec {
 
     const HAS_S2_POT: bool = true;
     const HAS_ROTARY_ENCODER: bool = !cfg!(feature = "no-rotary-encoder");
+    const BATT_SCALE: u32 = 123;
+    const BATTERY_DIVIDER: u32 = 26214;
+    const VOLTAGE_DROP_MV: u32 = 200;
     const DEFAULT_SA_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SB_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SC_MODE: AdcInputMode = AdcInputMode::ThreePos;

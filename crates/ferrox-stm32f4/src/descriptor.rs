@@ -235,10 +235,12 @@ pub trait Qx7HalDescriptor: 'static {
     const SD_MOSI: PinDef = PinDef::new(Port::B, 15);
     const SD_DETECT: Option<PinDef> = Some(PinDef::new(Port::D, 9));
 
-    /// Whether a quadrature rotary encoder is attached on PE9 / PE{ROTENC_PIN_B}.
+    /// Whether a quadrature rotary encoder is attached on PE{ROTENC_PIN_A} / PE{ROTENC_PIN_B}.
     /// Set `false` on button-only radios (classic X9D+, Jumper T12, T-Lite) to prevent pin collisions.
     const HAS_ROTARY_ENCODER: bool = true;
-    /// Rotary encoder secondary pin (PE10 on RM, PE11 on QX7/Jumper).
+    /// Rotary encoder primary pin on GPIOE (PE9 on RM/QX7, PE10 on X9D+ 2019 / X9 Lite).
+    const ROTENC_PIN_A: u8 = 9;
+    /// Rotary encoder secondary pin on GPIOE (PE10 on RM, PE11 on QX7/X9D+ 2019, PE12 on X9 Lite).
     const ROTENC_PIN_B: u8 = 10;
     const ROTENC_INVERT: bool = true;
 
@@ -511,29 +513,65 @@ impl Qx7HalDescriptor for T12Hal {
     const EXT_RF_TX: ExternalRfTxPin = ExternalRfTxPin::Tim8Ch1nPa7;
 }
 
-/// FrSky Taranis X9D+ 2019 HAL Descriptor (STM32F407).
+/// FrSky Taranis X9D+ 2019 HAL Descriptor (STM32F407, verified against EdgeTX `x9d+2019.json` & `hal.h`).
 #[derive(Copy, Clone, Debug, Default)]
 pub struct X9dHal;
 
 impl Qx7HalDescriptor for X9dHal {
-    const STICK_INVERT: [bool; 4] = [true, false, false, true];
+    const STICK_INVERT: [bool; 4] = [false, true, true, false];
     const S1_INVERT: bool = false;
     const S2_INVERT: bool = false;
+    const SWAP_S1_S2_ADC: bool = true; // P1(S1)=PA6, P2(S2)=PB0 per x9d+2019.json
+    const SWAP_LH_LV_ADC: bool = true; // LH=PA2, LV=PA3 per x9d+2019.json
     const LCD_VERT_INVERT: bool = false;
     const LCD_HORIZ_INVERT: bool = false;
     const IS_212X64_GRAY4: bool = true;
     const HAS_DUAL_BACKLIGHT_PD13_PD15: bool = true;
-    const SW_SE: SwitchDef = SwitchDef::ThreePos {
-        high: PinDef::new(Port::E, 14),
-        low: PinDef::new(Port::E, 7),
-    };
-    const SW_SF: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::E, 1));
-    const SW_SG: SwitchDef = SwitchDef::ThreePos {
-        high: PinDef::new(Port::E, 2),
+    const EEPROM_WP: PinDef = PinDef::new(Port::F, 0); // EdgeTX hal.h:2994 (PD10 is SW_SI)
+    const ROTENC_PIN_A: u8 = 10; // PE10 per x9d+2019.json (PE9 is SG high)
+    const ROTENC_PIN_B: u8 = 11; // PE11 per x9d+2019.json
+    const ROTENC_INVERT: bool = false;
+    const KEY_ENTER: PinDef = PinDef::new(Port::E, 12);
+    const KEY_EXIT: PinDef = PinDef::new(Port::D, 7);
+    const KEY_PAGE_PREV: PinDef = PinDef::new(Port::D, 2); // MENU
+    const KEY_PAGE_NEXT: PinDef = PinDef::new(Port::D, 3); // PAGE
+    const KEY_SYS: Option<PinDef> = None;
+    const KEY_MDL: Option<PinDef> = None;
+    const KEY_TELE: Option<PinDef> = None;
+    const TRIM_T1: (PinDef, PinDef) = (PinDef::new(Port::E, 3), PinDef::new(Port::E, 4));
+    const TRIM_T2: (PinDef, PinDef) = (PinDef::new(Port::E, 6), PinDef::new(Port::E, 5));
+    const TRIM_T3: (PinDef, PinDef) = (PinDef::new(Port::C, 3), PinDef::new(Port::C, 2));
+    const TRIM_T4: (PinDef, PinDef) = (PinDef::new(Port::C, 13), PinDef::new(Port::C, 1));
+    const SW_SA: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::B, 5),
         low: PinDef::new(Port::E, 0),
+    };
+    const SW_SB: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 1),
+        low: PinDef::new(Port::E, 2),
+    };
+    const SW_SC: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 15),
+        low: PinDef::new(Port::A, 5),
+    };
+    const SW_SD: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 7),
+        low: PinDef::new(Port::E, 13),
+    };
+    const SW_SE: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::B, 3),
+        low: PinDef::new(Port::B, 4),
+    };
+    const SW_SF: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::E, 14));
+    const SW_SG: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 9),
+        low: PinDef::new(Port::E, 8),
     };
     const SW_SH: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::D, 14));
     const LED_STATUS: Option<PinDef> = None;
+    const INT_RF_PWR: PinDef = PinDef::new(Port::A, 7); // EdgeTX hal.h:2226 (PC4/PC5 are LS/RS sliders)
+    const INT_RF_BOOTCMD: Option<PinDef> = None;
+    const TELEMETRY_DIR_TX_HIGH: bool = false;
 }
 
 /// FrSky Taranis X9E Tray Radio HAL Descriptor (STM32F407).

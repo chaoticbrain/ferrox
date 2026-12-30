@@ -69,24 +69,21 @@ impl<H: Qx7HalDescriptor> KeyDriver for Qx7KeyDriver<H> {
             pin.enable_clock_and_input_pullup();
         }
 
-        // 4. Configure Rotary Encoder Pins on GPIOE: PE9 (Enc A) + PE{ROTENC_PIN_B} (Enc B)
+        // 4. Configure Rotary Encoder Pins on GPIOE: PE{ROTENC_PIN_A} (Enc A) + PE{ROTENC_PIN_B} (Enc B)
         if H::HAS_ROTARY_ENCODER {
             unsafe {
+                let pin_a = H::ROTENC_PIN_A;
                 let pin_b = H::ROTENC_PIN_B;
+                let mask = (0x03 << (pin_a * 2)) | (0x03 << (pin_b * 2));
+                let pullup = (0x01 << (pin_a * 2)) | (0x01 << (pin_b * 2));
+                gpioe.moder.modify(|r, w| w.bits(r.bits() & !mask));
                 gpioe
-                    .moder
-                    .modify(|r, w| w.bits(r.bits() & !((0x03 << 18) | (0x03 << (pin_b * 2)))));
-                gpioe.pupdr.modify(|r, w| {
-                    w.bits(
-                        (r.bits() & !((0x03 << 18) | (0x03 << (pin_b * 2))))
-                            | (0x01 << 18)
-                            | (0x01 << (pin_b * 2)),
-                    )
-                });
+                    .pupdr
+                    .modify(|r, w| w.bits((r.bits() & !mask) | pullup));
 
                 // Read initial encoder state
                 let e_idr = gpioe.idr.read().bits();
-                let a = (e_idr >> 9) & 1;
+                let a = (e_idr >> pin_a) & 1;
                 let b = (e_idr >> pin_b) & 1;
                 self.prev_enc_state = (a | (b << 1)) as u8;
             }
@@ -149,12 +146,12 @@ impl<H: Qx7HalDescriptor> KeyDriver for Qx7KeyDriver<H> {
             keys |= 1 << 7;
         }
 
-        // Rotary Encoder Navigation (PE9 / PE{H::ROTENC_PIN_B}) or direct Up/Down buttons:
+        // Rotary Encoder Navigation (PE{H::ROTENC_PIN_A} / PE{H::ROTENC_PIN_B}) or direct Up/Down buttons:
         if H::HAS_ROTARY_ENCODER {
             unsafe {
                 let gpioe = &*pac::GPIOE::ptr();
                 let e_idr = gpioe.idr.read().bits();
-                let a = (e_idr >> 9) & 1;
+                let a = (e_idr >> H::ROTENC_PIN_A) & 1;
                 let b = (e_idr >> H::ROTENC_PIN_B) & 1;
                 let enc_cur = (a | (b << 1)) as u8;
 

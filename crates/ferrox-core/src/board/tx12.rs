@@ -29,6 +29,17 @@ impl Qx7FamilyProfile for Tx12Spec {
     .as_bytes();
 
     const HAS_S2_POT: bool = true;
+    // EdgeTX targets/taranis/board.h: RADIO_TX12 (F205) uses 22830 / 200 mV; RADIO_TX12MK2 (F407) uses 23711 / 250 mV
+    const BATTERY_DIVIDER: u32 = if cfg!(feature = "mcu-f205") {
+        22830
+    } else {
+        23711
+    };
+    const VOLTAGE_DROP_MV: u32 = if cfg!(feature = "mcu-f205") {
+        200
+    } else {
+        250
+    };
     const DEFAULT_SA_MODE: AdcInputMode = AdcInputMode::TwoPos;
     const DEFAULT_SB_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SC_MODE: AdcInputMode = AdcInputMode::ThreePos;

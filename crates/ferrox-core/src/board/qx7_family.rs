@@ -328,6 +328,11 @@ pub trait Qx7FamilyProfile: Copy + Clone + 'static {
     const VBAT_WARN_MAX_DECI: u8 = 80;
     const VBAT_WARN_DEFAULT_DECI: u8 = 66;
     const VBAT_GAUGE_MAX_MV: u16 = 0;
+    /// EdgeTX `targets/taranis/board.h` battery ADC scaling (`mv = raw * 640 * BATT_SCALE / BATTERY_DIVIDER + VOLTAGE_DROP_MV`).
+    /// Defaults match RadioMaster F4 targets (`Pocket`, `TX12MK2`, `Boxer`, `Zorro`).
+    const BATT_SCALE: u32 = 123;
+    const BATTERY_DIVIDER: u32 = 23711;
+    const VOLTAGE_DROP_MV: u32 = 250;
     const BAY_CONNECTOR: crate::board::BayConnectorKind = crate::board::BayConnectorKind::Jr5Pin;
     const HAS_EXTERNAL_FULL_DUPLEX_UART: bool = true;
 }
@@ -529,9 +534,13 @@ macro_rules! impl_qx7_board_profile {
                 if raw == 0 {
                     return 0;
                 }
-                // Exact GCD-reduced form of (raw * 3300 * 659) / (4095 * 160) (GCD = 300)
-                let mv = (raw as u32 * 7249) / 2184;
-                let drop = if raw > 100 { 250 } else { 0 };
+                let mv = (raw as u32 * 640 * <$spec as Qx7FamilyProfile>::BATT_SCALE)
+                    / <$spec as Qx7FamilyProfile>::BATTERY_DIVIDER;
+                let drop = if raw > 100 {
+                    <$spec as Qx7FamilyProfile>::VOLTAGE_DROP_MV
+                } else {
+                    0
+                };
                 (mv + drop) as u16
             }
 

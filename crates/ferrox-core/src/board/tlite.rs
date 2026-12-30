@@ -31,10 +31,14 @@ impl Qx7FamilyProfile for TLiteSpec {
     const HAS_S2_POT: bool = false;
     const HAS_ROTARY_ENCODER: bool = false;
     // 1S 18650 battery pack (warning adjustable 3.3V..4.4V, default 3.6V, gauge full at 4.2V)
+    // EdgeTX targets/taranis/board.h: PCBX7 BATT_SCALE=123, BATTERY_DIVIDER=26214, VOLTAGE_DROP=20 (200 mV)
     const VBAT_WARN_MIN_DECI: u8 = 33;
     const VBAT_WARN_MAX_DECI: u8 = 44;
     const VBAT_WARN_DEFAULT_DECI: u8 = 36;
     const VBAT_GAUGE_MAX_MV: u16 = 4200;
+    const BATT_SCALE: u32 = 123;
+    const BATTERY_DIVIDER: u32 = 26214;
+    const VOLTAGE_DROP_MV: u32 = 200;
     const DEFAULT_SA_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SB_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SC_MODE: AdcInputMode = AdcInputMode::TwoPos;
@@ -68,5 +72,8 @@ mod tests {
         assert_eq!(<TLiteSpec as BoardProfile>::VBAT_WARN_MAX_DECI, 44);
         assert_eq!(<TLiteSpec as BoardProfile>::VBAT_WARN_DEFAULT_DECI, 36);
         assert_eq!(<TLiteSpec as BoardProfile>::VBAT_GAUGE_MAX_MV, 4200);
+        // EdgeTX TLITE divider: raw=1200 -> 1200 * 640 * 123 / 26214 + 200 = 3803 mV
+        let mv = <TLiteSpec as BoardProfile>::calculate_battery_mv(1200);
+        assert!((3800..=3806).contains(&mv), "unexpected 1S mv: {mv}");
     }
 }

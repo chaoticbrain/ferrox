@@ -33,6 +33,10 @@ impl Qx7FamilyProfile for X9dSpec {
 
     const HAS_S2_POT: bool = true;
     const HAS_ROTARY_ENCODER: bool = !cfg!(feature = "no-rotary-encoder");
+    // EdgeTX targets/taranis/board.h: X9D+ pre-'19 uses BATT_SCALE=150; X9D+ 2019 uses BATT_SCALE=117
+    const BATT_SCALE: u32 = if cfg!(feature = "mcu-f205") { 150 } else { 117 };
+    const BATTERY_DIVIDER: u32 = 26214;
+    const VOLTAGE_DROP_MV: u32 = 200;
     const DEFAULT_SA_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SB_MODE: AdcInputMode = AdcInputMode::ThreePos;
     const DEFAULT_SC_MODE: AdcInputMode = AdcInputMode::ThreePos;
