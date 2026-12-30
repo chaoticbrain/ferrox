@@ -211,15 +211,24 @@ pub trait Qx7HalDescriptor: 'static {
     const SWAP_S1_S2_ADC: bool = false;
     /// Swap LH (PA2) and LV (PA3) ADC channels (Taranis X9D+ pre-'19 per EdgeTX `x9d+.json`).
     const SWAP_LH_LV_ADC: bool = false;
+    /// FrSky X9 Lite / X9 Lite S ADC layout: PA0=LH, PA1=LV, PA2=RV, PA3=RH, PC1=S1, PC0=VBAT.
+    /// Does NOT touch PA6 (`PWR_ON`) or PB0 (`TRIM_T2`).
+    const IS_X9LITE_ADC_LAYOUT: bool = false;
 
     /// LCD scan inversions.
     const LCD_VERT_INVERT: bool = true;
     const LCD_HORIZ_INVERT: bool = false;
     const LCD_CONTRAST_OFFSET: i8 = 0;
+    /// SPI3 LCD chip-select pin (`PA15` on standard Q X7/X9D+, `PD3` on X9 Lite where `PA15` is `INT_RF_PWR`).
+    const LCD_NCS_PIN: PinDef = PinDef::new(Port::A, 15);
+    /// SPI3 LCD hardware reset pin (`PD12` on standard Q X7/X9D+, `PD2` on X9 Lite where `PD12` is Trainer Out).
+    const LCD_RST_PIN: PinDef = PinDef::new(Port::D, 12);
     /// True if display is the 212x64 4-bit grayscale SPI3 controller (Taranis X9D+ / X9E).
     const IS_212X64_GRAY4: bool = false;
     /// True if backlight uses dual TIM4 channels PD13 (CH2) + PD15 (CH4) (Taranis X9D+).
     const HAS_DUAL_BACKLIGHT_PD13_PD15: bool = false;
+    /// True if backlight uses TIM1_CH3 on PA10 (AF1 + `TIM_BDTR.MOE`) instead of TIM4_CH2 on PD13 (X9 Lite / X9 Lite S).
+    const HAS_TIM1_CH3_PA10_BACKLIGHT: bool = false;
     /// True if I2C1 has a CAT5137 digital volume pot at address 0x2E (classic X9D+ pre-'19).
     const HAS_I2C_VOLUME_POT: bool = false;
 
@@ -912,6 +921,116 @@ impl Qx7HalDescriptor for TLiteF2Hal {
     const EXT_RF_PWR: PinDef = PinDef::new(Port::D, 8);
     const EXT_RF_TX: ExternalRfTxPin = ExternalRfTxPin::Tim8Ch1nPa7;
     const TELEMETRY_DIR_TX_HIGH: bool = true;
+}
+
+/// Jumper T-Lite V2 F4 (STM32F407xE) HAL Descriptor — identical pinout to `TLiteF2Hal` per EdgeTX `CMakeLists.txt:251`.
+pub type TLiteF4Hal = TLiteF2Hal;
+
+/// FrSky Taranis X9 Lite (STM32F205xE) HAL Descriptor (verified against EdgeTX `x9lite.json` & `hal.h`).
+#[derive(Copy, Clone, Debug, Default)]
+pub struct X9LiteF2Hal;
+
+impl Qx7HalDescriptor for X9LiteF2Hal {
+    const STICK_INVERT: [bool; 4] = [true, false, false, true]; // [RV=inv, RH, LV, LH=inv]
+    const S1_INVERT: bool = false;
+    const HAS_S2: bool = false;
+    const IS_X9LITE_ADC_LAYOUT: bool = true;
+    const LCD_VERT_INVERT: bool = false;
+    const LCD_HORIZ_INVERT: bool = true;
+    const LCD_NCS_PIN: PinDef = PinDef::new(Port::D, 3); // PA15 is INT_RF_PWR
+    const LCD_RST_PIN: PinDef = PinDef::new(Port::D, 2); // PD12 is Trainer Out
+    const HAS_TIM1_CH3_PA10_BACKLIGHT: bool = true; // PA10 TIM1_CH3 + BDTR.MOE
+    const EEPROM_SCL: PinDef = PinDef::new(Port::B, 8);
+    const EEPROM_SDA: PinDef = PinDef::new(Port::B, 9);
+    const EEPROM_WP: PinDef = PinDef::new(Port::D, 7);
+    const SD_DETECT: Option<PinDef> = Some(PinDef::new(Port::D, 10)); // PD9 is Trim T4
+    const ROTENC_PIN_A: u8 = 10; // PE10
+    const ROTENC_PIN_B: u8 = 12; // PE12
+    const ROTENC_INVERT: bool = false;
+    const KEY_ENTER: PinDef = PinDef::new(Port::E, 11);
+    const KEY_EXIT: PinDef = PinDef::new(Port::E, 9);
+    const KEY_PAGE_PREV: PinDef = PinDef::new(Port::E, 7); // MENU
+    const KEY_PAGE_NEXT: PinDef = PinDef::new(Port::E, 8); // PAGE
+    const KEY_SYS: Option<PinDef> = None;
+    const KEY_MDL: Option<PinDef> = None;
+    const KEY_TELE: Option<PinDef> = None;
+    const TRIM_T1: (PinDef, PinDef) = (PinDef::new(Port::C, 5), PinDef::new(Port::C, 4));
+    const TRIM_T2: (PinDef, PinDef) = (PinDef::new(Port::B, 1), PinDef::new(Port::B, 0));
+    const TRIM_T3: (PinDef, PinDef) = (PinDef::new(Port::E, 14), PinDef::new(Port::E, 13));
+    const TRIM_T4: (PinDef, PinDef) = (PinDef::new(Port::D, 9), PinDef::new(Port::D, 8));
+    const SW_SA: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 1),
+        low: PinDef::new(Port::E, 0),
+    };
+    const SW_SB: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::B, 5),
+        low: PinDef::new(Port::B, 4),
+    };
+    const SW_SC: SwitchDef = SwitchDef::ThreePos {
+        high: PinDef::new(Port::E, 3),
+        low: PinDef::new(Port::E, 2),
+    };
+    const SW_SD: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::C, 13));
+    const SW_SE: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::A, 5));
+    const PWR_ON_PIN: PinDef = PinDef::new(Port::A, 6);
+    const PWR_SWITCH_PIN: PinDef = PinDef::new(Port::A, 7);
+    const LED_STATUS: Option<PinDef> = Some(PinDef::new(Port::E, 6));
+    const INT_RF_PWR: PinDef = PinDef::new(Port::A, 15);
+    const INT_RF_BOOTCMD: Option<PinDef> = None;
+    const INT_RF_UART: InternalRfUart = InternalRfUart::Usart1Pb6Pb7;
+    const EXT_RF_PWR: PinDef = PinDef::new(Port::A, 8);
+    const EXT_RF_TX: ExternalRfTxPin = ExternalRfTxPin::Usart6Pc6Pc7;
+    const TELEMETRY_DIR_TX_HIGH: bool = false;
+}
+
+/// FrSky Taranis X9 Lite S (STM32F205xE) HAL Descriptor (EdgeTX `x9lites.json`: adds SF=PC3, SG=PC2).
+#[derive(Copy, Clone, Debug, Default)]
+pub struct X9LiteSF2Hal;
+
+impl Qx7HalDescriptor for X9LiteSF2Hal {
+    const STICK_INVERT: [bool; 4] = X9LiteF2Hal::STICK_INVERT;
+    const S1_INVERT: bool = X9LiteF2Hal::S1_INVERT;
+    const HAS_S2: bool = X9LiteF2Hal::HAS_S2;
+    const IS_X9LITE_ADC_LAYOUT: bool = X9LiteF2Hal::IS_X9LITE_ADC_LAYOUT;
+    const LCD_VERT_INVERT: bool = X9LiteF2Hal::LCD_VERT_INVERT;
+    const LCD_HORIZ_INVERT: bool = X9LiteF2Hal::LCD_HORIZ_INVERT;
+    const LCD_NCS_PIN: PinDef = X9LiteF2Hal::LCD_NCS_PIN;
+    const LCD_RST_PIN: PinDef = X9LiteF2Hal::LCD_RST_PIN;
+    const HAS_TIM1_CH3_PA10_BACKLIGHT: bool = X9LiteF2Hal::HAS_TIM1_CH3_PA10_BACKLIGHT;
+    const EEPROM_SCL: PinDef = X9LiteF2Hal::EEPROM_SCL;
+    const EEPROM_SDA: PinDef = X9LiteF2Hal::EEPROM_SDA;
+    const EEPROM_WP: PinDef = X9LiteF2Hal::EEPROM_WP;
+    const SD_DETECT: Option<PinDef> = X9LiteF2Hal::SD_DETECT;
+    const ROTENC_PIN_A: u8 = X9LiteF2Hal::ROTENC_PIN_A;
+    const ROTENC_PIN_B: u8 = X9LiteF2Hal::ROTENC_PIN_B;
+    const ROTENC_INVERT: bool = X9LiteF2Hal::ROTENC_INVERT;
+    const KEY_ENTER: PinDef = X9LiteF2Hal::KEY_ENTER;
+    const KEY_EXIT: PinDef = X9LiteF2Hal::KEY_EXIT;
+    const KEY_PAGE_PREV: PinDef = X9LiteF2Hal::KEY_PAGE_PREV;
+    const KEY_PAGE_NEXT: PinDef = X9LiteF2Hal::KEY_PAGE_NEXT;
+    const KEY_SYS: Option<PinDef> = X9LiteF2Hal::KEY_SYS;
+    const KEY_MDL: Option<PinDef> = X9LiteF2Hal::KEY_MDL;
+    const KEY_TELE: Option<PinDef> = X9LiteF2Hal::KEY_TELE;
+    const TRIM_T1: (PinDef, PinDef) = X9LiteF2Hal::TRIM_T1;
+    const TRIM_T2: (PinDef, PinDef) = X9LiteF2Hal::TRIM_T2;
+    const TRIM_T3: (PinDef, PinDef) = X9LiteF2Hal::TRIM_T3;
+    const TRIM_T4: (PinDef, PinDef) = X9LiteF2Hal::TRIM_T4;
+    const SW_SA: SwitchDef = X9LiteF2Hal::SW_SA;
+    const SW_SB: SwitchDef = X9LiteF2Hal::SW_SB;
+    const SW_SC: SwitchDef = X9LiteF2Hal::SW_SC;
+    const SW_SD: SwitchDef = X9LiteF2Hal::SW_SD;
+    const SW_SE: SwitchDef = X9LiteF2Hal::SW_SE;
+    const SW_SF: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::C, 3));
+    const SW_SG: SwitchDef = SwitchDef::TwoPos(PinDef::new(Port::C, 2));
+    const PWR_ON_PIN: PinDef = X9LiteF2Hal::PWR_ON_PIN;
+    const PWR_SWITCH_PIN: PinDef = X9LiteF2Hal::PWR_SWITCH_PIN;
+    const LED_STATUS: Option<PinDef> = X9LiteF2Hal::LED_STATUS;
+    const INT_RF_PWR: PinDef = X9LiteF2Hal::INT_RF_PWR;
+    const INT_RF_BOOTCMD: Option<PinDef> = X9LiteF2Hal::INT_RF_BOOTCMD;
+    const INT_RF_UART: InternalRfUart = X9LiteF2Hal::INT_RF_UART;
+    const EXT_RF_PWR: PinDef = X9LiteF2Hal::EXT_RF_PWR;
+    const EXT_RF_TX: ExternalRfTxPin = X9LiteF2Hal::EXT_RF_TX;
+    const TELEMETRY_DIR_TX_HIGH: bool = X9LiteF2Hal::TELEMETRY_DIR_TX_HIGH;
 }
 
 /// Dual PCA9555 / TCA9539 I2C2 (PB10 SCL, PB11 SDA) 16-bit GPIO switch expander driver for GX12.

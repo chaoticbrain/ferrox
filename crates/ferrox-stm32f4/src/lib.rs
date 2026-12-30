@@ -26,7 +26,10 @@ const _: () = {
         + cfg!(feature = "board-qx7-f2") as u8
         + cfg!(feature = "board-tx12-f2") as u8
         + cfg!(feature = "board-t12-f2") as u8
-        + cfg!(feature = "board-tlite-f2") as u8;
+        + cfg!(feature = "board-tlite-f2") as u8
+        + cfg!(feature = "board-tlite-f4") as u8
+        + cfg!(feature = "board-x9lite-f2") as u8
+        + cfg!(feature = "board-x9lites-f2") as u8;
     if count > 1 {
         panic!("Multiple board-* features enabled in ferrox-stm32f4; enable only one.");
     }
@@ -131,6 +134,9 @@ define_qx7_context!(create_qx7_f2_context, Qx7F2Hal);
 define_qx7_context!(create_tx12_f2_context, Tx12F2Hal);
 define_qx7_context!(create_t12_f2_context, T12F2Hal);
 define_qx7_context!(create_tlite_f2_context, TLiteF2Hal);
+define_qx7_context!(create_tlite_f4_context, TLiteF4Hal);
+define_qx7_context!(create_x9lite_f2_context, X9LiteF2Hal);
+define_qx7_context!(create_x9lites_f2_context, X9LiteSF2Hal);
 
 /// Create PlatformContext for the active board target feature.
 pub fn create_active_context() -> ferrox_core::hal::PlatformContext {
@@ -164,6 +170,12 @@ pub fn create_active_context() -> ferrox_core::hal::PlatformContext {
     return create_t12_f2_context();
     #[cfg(feature = "board-tlite-f2")]
     return create_tlite_f2_context();
+    #[cfg(feature = "board-tlite-f4")]
+    return create_tlite_f4_context();
+    #[cfg(feature = "board-x9lite-f2")]
+    return create_x9lite_f2_context();
+    #[cfg(feature = "board-x9lites-f2")]
+    return create_x9lites_f2_context();
     #[cfg(not(any(
         feature = "board-boxer",
         feature = "board-zorro",
@@ -179,7 +191,10 @@ pub fn create_active_context() -> ferrox_core::hal::PlatformContext {
         feature = "board-qx7-f2",
         feature = "board-tx12-f2",
         feature = "board-t12-f2",
-        feature = "board-tlite-f2"
+        feature = "board-tlite-f2",
+        feature = "board-tlite-f4",
+        feature = "board-x9lite-f2",
+        feature = "board-x9lites-f2"
     )))]
     create_pocket_context()
 }

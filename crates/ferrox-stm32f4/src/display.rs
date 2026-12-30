@@ -22,7 +22,6 @@ impl<H: Qx7HalDescriptor> St7567SpiBus<H> {
 
     #[inline]
     fn write_byte(&self, byte: u8, is_data: bool) {
-        let gpioa = unsafe { &*pac::GPIOA::ptr() };
         let gpioc = unsafe { &*pac::GPIOC::ptr() };
         let spi3 = unsafe { &*pac::SPI3::ptr() };
 
@@ -35,8 +34,8 @@ impl<H: Qx7HalDescriptor> St7567SpiBus<H> {
                 gpioc.bsrr.write(|w| w.bits(1 << (11 + 16)));
             }
 
-            // Assert NCS (PA15 LOW)
-            gpioa.bsrr.write(|w| w.bits(1 << (15 + 16)));
+            // Assert NCS LOW
+            H::LCD_NCS_PIN.set_low();
 
             // Wait until TX buffer empty (TXE = bit 1 in SPI_SR)
             let mut timeout = 50_000u32;
@@ -62,19 +61,18 @@ impl<H: Qx7HalDescriptor> St7567SpiBus<H> {
                 timeout -= 1;
             }
 
-            // Deassert NCS (PA15 HIGH)
-            gpioa.bsrr.write(|w| w.bits(1 << 15));
+            // Deassert NCS HIGH
+            H::LCD_NCS_PIN.set_high();
         }
     }
 
     pub fn write_data_burst(&self, data: &[u8]) {
-        let gpioa = unsafe { &*pac::GPIOA::ptr() };
         let gpioc = unsafe { &*pac::GPIOC::ptr() };
         let spi3 = unsafe { &*pac::SPI3::ptr() };
 
         unsafe {
             gpioc.bsrr.write(|w| w.bits(1 << 11)); // A0 = HIGH (Data)
-            gpioa.bsrr.write(|w| w.bits(1 << (15 + 16))); // NCS LOW
+            H::LCD_NCS_PIN.set_low();
 
             let _ = spi3.dr.read().bits(); // Clear any stale RXNE
             for &byte in data {
@@ -99,7 +97,7 @@ impl<H: Qx7HalDescriptor> St7567SpiBus<H> {
                 timeout -= 1;
             }
 
-            gpioa.bsrr.write(|w| w.bits(1 << 15)); // NCS HIGH
+            H::LCD_NCS_PIN.set_high();
         }
     }
 
@@ -133,12 +131,12 @@ impl<H: Qx7HalDescriptor> DisplayBus for St7567SpiBus<H> {
                 .modify(|r, w| w.bits(r.bits() | (1 << 15) | (1 << 2)));
             let _ = rcc.apb1enr.read().bits();
 
-            // 2. PA15 (NCS): GPIO Output, High Speed
-            gpioa
-                .moder
-                .modify(|r, w| w.bits((r.bits() & !(0x03 << 30)) | (0x01 << 30)));
-            gpioa.ospeedr.modify(|r, w| w.bits(r.bits() | (0x03 << 30)));
-            gpioa.bsrr.write(|w| w.bits(1 << 15)); // Default HIGH (deselected)
+            // 2. LCD NCS: GPIO Output, High Speed, default HIGH (deselected)
+            H::LCD_NCS_PIN.enable_clock_and_output(true);
+            let ncs_gpio = &*H::LCD_NCS_PIN.gpio_ptr();
+            ncs_gpio
+                .ospeedr
+                .modify(|r, w| w.bits(r.bits() | (0x03 << (H::LCD_NCS_PIN.pin * 2))));
 
             // 3. PC11 (A0/DC): GPIO Output, High Speed
             gpioc
@@ -146,11 +144,8 @@ impl<H: Qx7HalDescriptor> DisplayBus for St7567SpiBus<H> {
                 .modify(|r, w| w.bits((r.bits() & !(0x03 << 22)) | (0x01 << 22)));
             gpioc.ospeedr.modify(|r, w| w.bits(r.bits() | (0x03 << 22)));
 
-            // 4. PD12 (RST): GPIO Output
-            gpiod
-                .moder
-                .modify(|r, w| w.bits((r.bits() & !(0x03 << 24)) | (0x01 << 24)));
-            gpiod.bsrr.write(|w| w.bits(1 << 12)); // Default HIGH
+            // 4. LCD RST: GPIO Output, default HIGH
+            H::LCD_RST_PIN.enable_clock_and_output(true);
 
             // 5. PC10 (SCK), PC12 (MOSI): AF6 (SPI3), Very High Speed
             gpioc.moder.modify(|r, w| {
@@ -182,44 +177,66 @@ impl<H: Qx7HalDescriptor> DisplayBus for St7567SpiBus<H> {
                 )
             });
 
-            // 7. Backlight TIM4 PWM: PD13 (CH2) + optional PD15 (CH4 on dual-color X9D+ backlight)
-            gpiod
-                .moder
-                .modify(|r, w| w.bits((r.bits() & !(0x03 << 26)) | (0x02 << 26)));
-            gpiod
-                .afrh
-                .modify(|r, w| w.bits((r.bits() & !(0x0F << 20)) | (0x02 << 20)));
-            if H::HAS_DUAL_BACKLIGHT_PD13_PD15 {
+            // 7. Backlight PWM: TIM1_CH3 on PA10 (X9 Lite / X9 Lite S) or TIM4_CH2 on PD13 (+ CH4 PD15 on X9D+)
+            if H::HAS_TIM1_CH3_PA10_BACKLIGHT {
+                rcc.apb2enr.modify(|r, w| w.bits(r.bits() | (1 << 0))); // TIM1EN
+                let _ = rcc.apb2enr.read().bits();
+                gpioa
+                    .moder
+                    .modify(|r, w| w.bits((r.bits() & !(0x03 << 20)) | (0x02 << 20)));
+                gpioa
+                    .afrh
+                    .modify(|r, w| w.bits((r.bits() & !(0x0F << 8)) | (0x01 << 8))); // AF1 TIM1
+                let tim1 = &*pac::TIM1::ptr();
+                let psc = (crate::chip::TIM_APB2_HZ / 1_000_000) - 1;
+                tim1.psc.write(|w| w.bits(psc));
+                tim1.arr.write(|w| w.bits(999));
+                tim1.ccr3().write(|w| w.bits(999)); // Initial 100% duty
+                tim1.ccmr2_output()
+                    .modify(|r, w| w.bits((r.bits() & !0x7F) | (0x06 << 4) | (1 << 3))); // OC3M=PWM1, OC3PE
+                tim1.ccer.modify(|r, w| w.bits(r.bits() | (1 << 8))); // CC3E
+                tim1.bdtr.modify(|r, w| w.bits(r.bits() | (1 << 15))); // MOE (required on TIM1)
+                tim1.egr.write(|w| w.bits(1));
+                tim1.cr1.modify(|r, w| w.bits(r.bits() | 0x01)); // CEN
+            } else {
                 gpiod
                     .moder
-                    .modify(|r, w| w.bits((r.bits() & !(0x03 << 30)) | (0x02 << 30)));
+                    .modify(|r, w| w.bits((r.bits() & !(0x03 << 26)) | (0x02 << 26)));
                 gpiod
                     .afrh
-                    .modify(|r, w| w.bits((r.bits() & !(0x0F << 28)) | (0x02 << 28)));
-            }
+                    .modify(|r, w| w.bits((r.bits() & !(0x0F << 20)) | (0x02 << 20)));
+                if H::HAS_DUAL_BACKLIGHT_PD13_PD15 {
+                    gpiod
+                        .moder
+                        .modify(|r, w| w.bits((r.bits() & !(0x03 << 30)) | (0x02 << 30)));
+                    gpiod
+                        .afrh
+                        .modify(|r, w| w.bits((r.bits() & !(0x0F << 28)) | (0x02 << 28)));
+                }
 
-            // TIM4 PWM Setup: TIM_APB1_HZ / 1 MHz -> 1 kHz PWM (ARR = 999)
-            let psc = (crate::chip::TIM_APB1_HZ / 1_000_000) - 1;
-            tim4.psc.write(|w| w.bits(psc));
-            tim4.arr.write(|w| w.bits(999));
-            tim4.ccr2().write(|w| w.bits(999)); // Initial 100% duty
-            tim4.ccmr1_output()
-                .modify(|r, w| w.bits((r.bits() & !(0x7F << 8)) | (0x06 << 12) | (1 << 11)));
-            let mut ccer_bits = 1 << 4; // CC2E
-            if H::HAS_DUAL_BACKLIGHT_PD13_PD15 {
-                tim4.ccr4().write(|w| w.bits(999));
-                tim4.ccmr2_output()
+                // TIM4 PWM Setup: TIM_APB1_HZ / 1 MHz -> 1 kHz PWM (ARR = 999)
+                let psc = (crate::chip::TIM_APB1_HZ / 1_000_000) - 1;
+                tim4.psc.write(|w| w.bits(psc));
+                tim4.arr.write(|w| w.bits(999));
+                tim4.ccr2().write(|w| w.bits(999)); // Initial 100% duty
+                tim4.ccmr1_output()
                     .modify(|r, w| w.bits((r.bits() & !(0x7F << 8)) | (0x06 << 12) | (1 << 11)));
-                ccer_bits |= 1 << 12; // CC4E
+                let mut ccer_bits = 1 << 4; // CC2E
+                if H::HAS_DUAL_BACKLIGHT_PD13_PD15 {
+                    tim4.ccr4().write(|w| w.bits(999));
+                    tim4.ccmr2_output()
+                        .modify(|r, w| w.bits((r.bits() & !(0x7F << 8)) | (0x06 << 12) | (1 << 11)));
+                    ccer_bits |= 1 << 12; // CC4E
+                }
+                tim4.ccer.modify(|r, w| w.bits(r.bits() | ccer_bits));
+                tim4.egr.write(|w| w.bits(1));
+                tim4.cr1.modify(|r, w| w.bits(r.bits() | 0x01)); // CEN
             }
-            tim4.ccer.modify(|r, w| w.bits(r.bits() | ccer_bits));
-            tim4.egr.write(|w| w.bits(1));
-            tim4.cr1.modify(|r, w| w.bits(r.bits() | 0x01)); // CEN
 
             // 8. Hardware Reset Pulse
-            gpiod.bsrr.write(|w| w.bits(1 << (12 + 16))); // RST LOW
+            H::LCD_RST_PIN.set_low();
             self.delay_cycles(crate::chip::CYCLES_PER_MS * 15); // ~15ms
-            gpiod.bsrr.write(|w| w.bits(1 << 12)); // RST HIGH
+            H::LCD_RST_PIN.set_high();
             self.delay_cycles(crate::chip::CYCLES_PER_MS * 150); // ~150ms
         }
 
@@ -385,10 +402,15 @@ impl<H: Qx7HalDescriptor> DisplayBus for St7567SpiBus<H> {
             }
         }
         let duty = (pct.min(100) as u32 * 999) / 100;
-        let tim4 = unsafe { &*pac::TIM4::ptr() };
-        tim4.ccr2().write(|w| unsafe { w.bits(duty) });
-        if H::HAS_DUAL_BACKLIGHT_PD13_PD15 {
-            tim4.ccr4().write(|w| unsafe { w.bits(duty) });
+        if H::HAS_TIM1_CH3_PA10_BACKLIGHT {
+            let tim1 = unsafe { &*pac::TIM1::ptr() };
+            tim1.ccr3().write(|w| unsafe { w.bits(duty) });
+        } else {
+            let tim4 = unsafe { &*pac::TIM4::ptr() };
+            tim4.ccr2().write(|w| unsafe { w.bits(duty) });
+            if H::HAS_DUAL_BACKLIGHT_PD13_PD15 {
+                tim4.ccr4().write(|w| unsafe { w.bits(duty) });
+            }
         }
     }
 }

@@ -84,8 +84,14 @@ const EDGETX_FLAVOUR: &str = if cfg!(feature = "board-zorro") {
     "tx12"
 } else if cfg!(feature = "board-t12-f2") {
     "t12"
+} else if cfg!(feature = "board-tlite-f4") {
+    "tlitef4"
 } else if cfg!(feature = "board-tlite-f2") {
     "tlite"
+} else if cfg!(feature = "board-x9lite-f2") {
+    "x9lite"
+} else if cfg!(feature = "board-x9lites-f2") {
+    "x9lites"
 } else {
     "pocket"
 };
@@ -330,14 +336,23 @@ unsafe fn rcc_deinit() {
     rcc.apb1rstr.write(|w| w.bits(0xFFFF_FFFF));
     rcc.apb1rstr.write(|w| w.bits(0x0000_0000));
 
-    // Reset GPIOA, GPIOB, GPIOC via AHB1RSTR (bits 0, 1, 2)
-    // Intentionally keep GPIOD (bit 3) and GPIOE (bit 4) untouched so the PD0 power latch
-    // remains held HIGH and the power rails never drop during ROM bootloader handover!
-    rcc.ahb1rstr.write(|w| w.bits((1 << 0) | (1 << 1) | (1 << 2)));
-    rcc.ahb1rstr.write(|w| w.bits(0x0000_0000));
-
-    // Ensure GPIOD/GPIOE and SYSCFG clocks remain enabled
-    rcc.ahb1enr.write(|w| w.bits((1 << 3) | (1 << 4))); // GPIODEN | GPIOEEN
+    // Reset unused GPIO ports via AHB1RSTR while preserving the board's soft-power latch port
+    // (GPIOD on PD0 for most targets, GPIOA on PA6 for X9 Lite / X9 Lite S) so power never drops
+    // during ROM DFU bootloader handover!
+    #[cfg(any(feature = "board-x9lite-f2", feature = "board-x9lites-f2"))]
+    {
+        rcc.ahb1rstr.write(|w| w.bits((1 << 1) | (1 << 2))); // GPIOB | GPIOC only
+        rcc.ahb1rstr.write(|w| w.bits(0x0000_0000));
+        rcc.ahb1enr
+            .write(|w| w.bits((1 << 0) | (1 << 3) | (1 << 4))); // GPIOAEN | GPIODEN | GPIOEEN
+    }
+    #[cfg(not(any(feature = "board-x9lite-f2", feature = "board-x9lites-f2")))]
+    {
+        rcc.ahb1rstr
+            .write(|w| w.bits((1 << 0) | (1 << 1) | (1 << 2)));
+        rcc.ahb1rstr.write(|w| w.bits(0x0000_0000));
+        rcc.ahb1enr.write(|w| w.bits((1 << 3) | (1 << 4))); // GPIODEN | GPIOEEN
+    }
     rcc.apb2enr.write(|w| w.bits(1 << 14)); // SYSCFGEN
     rcc.apb1enr.write(|w| w.bits(0x0000_0000));
     let _ = rcc.ahb1enr.read().bits();

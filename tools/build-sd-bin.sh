@@ -11,8 +11,8 @@ STM32F4 target. Links the application at 0x08008000 and prepends the 32 KiB
 "Write Firmware" validator.
 
 Supported boards:
-  STM32F407: pocket, boxer, zorro, tx12, qx7, tprov2, t12, x9d, x9e, at9spro, gx12
-  STM32F205: x9dp-f2, qx7-f2, tx12-f2, t12-f2, tlite-f2
+  STM32F407: pocket, boxer, zorro, tx12, qx7, tprov2, t12, tlite-f4, x9d, x9e, at9spro, gx12
+  STM32F205: x9dp-f2, qx7-f2, tx12-f2, t12-f2, tlite-f2, x9lite-f2, x9lites-f2
 
 Example:
   ./tools/build-sd-bin.sh zorro
@@ -30,8 +30,8 @@ OUT_FILE="${2:-ferrox-${BOARD}-sd.bin}"
 
 TARGET="thumbv7em-none-eabihf"
 case "${BOARD}" in
-    pocket|boxer|zorro|tx12|qx7|tprov2|t12|x9d|x9e|at9spro|gx12) ;;
-    x9dp-f2|qx7-f2|tx12-f2|t12-f2|tlite-f2)
+    pocket|boxer|zorro|tx12|qx7|tprov2|t12|tlite-f4|x9d|x9e|at9spro|gx12) ;;
+    x9dp-f2|qx7-f2|tx12-f2|t12-f2|tlite-f2|x9lite-f2|x9lites-f2)
         TARGET="thumbv7m-none-eabi"
         ;;
     *)

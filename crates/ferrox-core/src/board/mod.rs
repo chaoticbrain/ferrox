@@ -711,6 +711,7 @@ pub mod tprov2;
 pub mod tx12;
 pub mod x9d;
 pub mod x9e;
+pub mod x9lite;
 pub mod zorro;
 
 pub use at9spro::At9sProSpec;
@@ -727,6 +728,7 @@ pub use tprov2::TProV2Spec;
 pub use tx12::Tx12Spec;
 pub use x9d::X9dSpec;
 pub use x9e::X9eSpec;
+pub use x9lite::{X9LiteSSpec, X9LiteSpec};
 pub use zorro::ZorroSpec;
 
 // ============================================================================
@@ -769,6 +771,12 @@ pub type ActiveBoard = X9dSpec;
 #[cfg(feature = "board-x9e")]
 pub type ActiveBoard = X9eSpec;
 
+#[cfg(feature = "board-x9lite")]
+pub type ActiveBoard = X9LiteSpec;
+
+#[cfg(feature = "board-x9lites")]
+pub type ActiveBoard = X9LiteSSpec;
+
 #[cfg(feature = "board-at9spro")]
 pub type ActiveBoard = At9sProSpec;
 
@@ -788,6 +796,8 @@ pub type ActiveBoard = Gx12Spec;
     feature = "board-tlite",
     feature = "board-x9d",
     feature = "board-x9e",
+    feature = "board-x9lite",
+    feature = "board-x9lites",
     feature = "board-at9spro",
     feature = "board-gx12"
 )))]

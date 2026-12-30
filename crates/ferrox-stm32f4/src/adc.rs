@@ -206,6 +206,12 @@ impl<H: Qx7HalDescriptor> AdcDriver for Stm32f4AdcDriver<H> {
                 gpiob.moder.modify(|r, w| w.bits(r.bits() | 0x03));
                 gpioc.moder.modify(|r, w| w.bits(r.bits() | 0x03));
                 5
+            } else if H::IS_X9LITE_ADC_LAYOUT {
+                // X9 Lite / X9 Lite S: PA0..PA3 (sticks), PC1 (S1, IN11), PC0 (VBAT, IN10).
+                // CRITICAL: Do NOT touch PA6 (PWR_ON latch!) or PB0 (Trim T2!).
+                gpioa.moder.modify(|r, w| w.bits(r.bits() | 0xFF));
+                gpioc.moder.modify(|r, w| w.bits(r.bits() | 0x0F));
+                6
             } else if H::HAS_PA5_EXTRA_ADC {
                 // Boxer: PA0..PA3 (sticks), PA5 (6P), PA6 (S2), PB0 (S1), PC0 (VBAT)
                 gpioa
@@ -276,6 +282,13 @@ impl<H: Qx7HalDescriptor> AdcDriver for Stm32f4AdcDriver<H> {
                 adc1.sqr3
                     .write(|w| w.bits(2 | (3 << 5) | (8 << 10) | (5 << 15) | (10 << 20)));
                 adc1.sqr2.write(|w| w.bits(0));
+            } else if H::IS_X9LITE_ADC_LAYOUT {
+                // X9 Lite 6-ch scan: SQ1=IN0 (PA0 LH), SQ2=IN1 (PA1 LV), SQ3=IN2 (PA2 RV),
+                // SQ4=IN3 (PA3 RH), SQ5=IN11 (PC1 S1), SQ6=IN10 (PC0 VBAT)
+                adc1.sqr3.write(|w| {
+                    w.bits(0 | (1 << 5) | (2 << 10) | (3 << 15) | (11 << 20) | (10 << 25))
+                });
+                adc1.sqr2.write(|w| w.bits(0));
             } else if H::HAS_PA5_EXTRA_ADC {
                 // Boxer 8-ch scan: SQ1..6 = IN0,1,2,3,8,6; SQ7=IN10 (VBAT), SQ8=IN5 (PA5 6P)
                 adc1.sqr3
@@ -324,6 +337,17 @@ impl<H: Qx7HalDescriptor> AdcDriver for Stm32f4AdcDriver<H> {
                         raw_dma[0].min(4095),
                         raw_dma[1].min(4095),
                         raw_dma[4].min(4095),
+                    )
+                } else if H::IS_X9LITE_ADC_LAYOUT {
+                    // X9 Lite: [LH(PA0), LV(PA1), RV(PA2), RH(PA3), S1(PC1), VBAT(PC0)]
+                    (
+                        raw_dma[2].min(4095), // RV
+                        raw_dma[3].min(4095), // RH
+                        raw_dma[1].min(4095), // LV
+                        raw_dma[0].min(4095), // LH
+                        raw_dma[4].min(4095), // S1
+                        2048,                 // S2 (unused)
+                        raw_dma[5].min(4095), // VBAT
                     )
                 } else {
                     let raw_rv = raw_dma[0].min(4095);
