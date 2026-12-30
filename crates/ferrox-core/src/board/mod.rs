@@ -213,6 +213,8 @@ pub enum RadioSetupItem {
     BatteryWarn,
     UsbMode,
     UsbPassthrough,
+    #[cfg(any(feature = "usb-msc", test))]
+    UsbStorage,
     FlashMulti,
     StickMode,
     GimbalType,

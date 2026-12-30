@@ -17,6 +17,7 @@ pub const FERROX_TELEM_SECTOR_BASE: u32 = ferrox_core::storage::SdRawGap::PREFER
 pub struct SpiSdCard<H: Qx7HalDescriptor = PocketHal> {
     is_sdhc: bool,
     is_initialized: bool,
+    sector_count: u32,
     _phantom: PhantomData<H>,
 }
 
@@ -25,8 +26,13 @@ impl<H: Qx7HalDescriptor> SpiSdCard<H> {
         Self {
             is_sdhc: false,
             is_initialized: false,
+            sector_count: 0,
             _phantom: PhantomData,
         }
+    }
+
+    pub fn sector_count(&self) -> u32 {
+        self.sector_count
     }
 
     #[inline(always)]
@@ -87,6 +93,7 @@ impl<H: Qx7HalDescriptor> SpiSdCard<H> {
                 return true;
             }
             if (i & 0xFF) == 0 {
+                unsafe { (&*pac::IWDG::ptr()).kr.write(|w| w.bits(0xAAAA)) };
                 ferrox_core::rf::mpm::pump_if_due(ferrox_core::time::millis());
             }
         }
@@ -221,12 +228,86 @@ impl<H: Qx7HalDescriptor> SpiSdCard<H> {
             self.spi_transfer_byte(0xFF);
         }
 
+        // Read CSD capacity at the safe low init clock before switching SPI2 to 10.5 MHz
+        self.sector_count = self.read_csd_sector_count().unwrap_or(0);
+
         // 11. Switch SPI2 to high speed: APB1 / 4 = 42MHz / 4 = 10.5 MHz (BR = 0b001)
         spi2.cr1
             .modify(|r, w| unsafe { w.bits((r.bits() & !(0x07 << 3)) | (0b001 << 3)) });
 
         self.is_initialized = true;
+        if self.sector_count == 0 {
+            self.sector_count = self.read_csd_sector_count().unwrap_or(0);
+        }
         true
+    }
+
+    /// Re-query CSD capacity on an already-initialized card (e.g. if initial CMD9 missed).
+    pub fn refresh_sector_count(&mut self) -> u32 {
+        if self.sector_count == 0 && self.is_initialized {
+            self.sector_count = self.read_csd_sector_count().unwrap_or(0);
+        }
+        self.sector_count
+    }
+
+    /// Read the 16-byte CSD register via `CMD9` (`SEND_CSD`) and return capacity in 512-byte sectors.
+    fn read_csd_sector_count(&self) -> Option<u32> {
+        let _ = self.wait_ready();
+        // CMD9 (arg=0) valid CRC7 = 0xAF
+        if self.send_cmd(9, 0, 0xAF) != 0x00 {
+            self.cs_high();
+            self.spi_transfer_byte(0xFF);
+            return None;
+        }
+
+        let mut token = 0xFF;
+        for _ in 0..100_000 {
+            token = self.spi_transfer_byte(0xFF);
+            if token != 0xFF {
+                break;
+            }
+        }
+        if token != 0xFE {
+            self.cs_high();
+            self.spi_transfer_byte(0xFF);
+            return None;
+        }
+
+        let mut csd = [0u8; 16];
+        for b in csd.iter_mut() {
+            *b = self.spi_transfer_byte(0xFF);
+        }
+        // Discard 2-byte CRC
+        self.spi_transfer_byte(0xFF);
+        self.spi_transfer_byte(0xFF);
+        self.cs_high();
+        self.spi_transfer_byte(0xFF);
+
+        let csd_structure = (csd[0] >> 6) & 0x03;
+        match csd_structure {
+            1 => {
+                // CSD v2.0 (SDHC / SDXC): capacity = (C_SIZE + 1) * 512 KiB = (C_SIZE + 1) * 1024 sectors
+                let c_size = (((csd[7] & 0x3F) as u32) << 16)
+                    | ((csd[8] as u32) << 8)
+                    | (csd[9] as u32);
+                Some(c_size.saturating_add(1).saturating_mul(1024))
+            }
+            0 => {
+                // CSD v1.0 (SDSC): capacity = (C_SIZE + 1) * 2^(C_SIZE_MULT + 2) * 2^READ_BL_LEN
+                let read_bl_len = (csd[5] & 0x0F) as u32;
+                let c_size = (((csd[6] & 0x03) as u32) << 10)
+                    | ((csd[7] as u32) << 2)
+                    | ((csd[8] >> 6) as u32);
+                let c_size_mult = (((csd[9] & 0x03) as u32) << 1) | ((csd[10] >> 7) as u32);
+                if read_bl_len > 11 || c_size_mult > 7 {
+                    return None;
+                }
+                let block_nr = (c_size + 1) as u64 * (1u64 << (c_size_mult + 2));
+                let bytes = block_nr * (1u64 << read_bl_len);
+                Some((bytes / 512).min(u32::MAX as u64) as u32)
+            }
+            _ => None,
+        }
     }
 
     /// Read a single 512-byte sector from the SD card.

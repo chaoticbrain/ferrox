@@ -244,7 +244,9 @@ impl FlightPipeline {
 
         let sim_mode = usb::is_sim_mode();
         let passthrough = usb::passthrough::is_active();
-        let ppm_out_active = !sim_mode && !passthrough && storage.radio.is_ppm_out_enabled();
+        let msc_active = usb::msc::is_active();
+        let usb_exclusive = passthrough || msc_active;
+        let ppm_out_active = !sim_mode && !usb_exclusive && storage.radio.is_ppm_out_enabled();
 
         // 5c. PPM Output: Update 22.5ms CPPM stream on PF10 if PPM Out is enabled
         if ppm_out_active {
@@ -252,13 +254,13 @@ impl FlightPipeline {
         }
 
         // 6. Publish channels to active RF subsystem via typed SerialRouteConfig.
-        // Silence internal and serial RF during USB sim, passthrough, or PPM Out
+        // Silence internal and serial RF during USB sim, passthrough, storage, or PPM Out
         // (avoids 2.4 GHz interference with external PPM modules and buddy-box RF leakage).
         let proto = ActiveBoard::resolve_protocol(active_model.rf_protocol);
         let is_crsf = proto == crate::board::RfProtocol::Crsf;
-        let rf_active = is_rf_active(sim_mode, passthrough, ppm_out_active);
+        let rf_active = is_rf_active(sim_mode, usb_exclusive, ppm_out_active);
 
-        if !passthrough {
+        if !usb_exclusive {
             let serial_route = if proto == crate::board::RfProtocol::Dsm {
                 #[cfg(feature = "rf-dsm")]
                 {
@@ -486,7 +488,9 @@ impl FlightPipeline {
 
         // 8. Poll USB subsystem (Joystick HID @ 100Hz, Serial CLI / Telemetry)
         crate::backup::set_armed(is_armed);
-        if !passthrough {
+        #[cfg(any(feature = "usb-msc", test))]
+        usb::msc::set_armed(is_armed);
+        if !usb_exclusive {
             usb::poll(now, &rf_chs, &state.switches, &telem, state.battery_mv);
         }
 
@@ -577,6 +581,10 @@ pub struct BackgroundIdleManager {
     pub prev_ms_ok: bool,
     #[cfg(all(feature = "multiswitch", feature = "touch"))]
     pub prev_ms_touch: Option<(usize, usize)>,
+    #[cfg(any(feature = "usb-msc", test))]
+    pub usb_vbus_present: bool,
+    #[cfg(any(feature = "usb-msc", test))]
+    pub usb_vbus_debounce_ms: u16,
     pub board_idle: <ActiveBoard as BoardProfile>::IdleState,
 }
 
@@ -658,6 +666,10 @@ impl BackgroundIdleManager {
             prev_ms_ok: false,
             #[cfg(all(feature = "multiswitch", feature = "touch"))]
             prev_ms_touch: None,
+            #[cfg(any(feature = "usb-msc", test))]
+            usb_vbus_present: false,
+            #[cfg(any(feature = "usb-msc", test))]
+            usb_vbus_debounce_ms: 0,
             board_idle: ActiveBoard::create_idle_state(),
         }
     }
@@ -1134,6 +1146,43 @@ impl BackgroundIdleManager {
 
         // 8b. Long-press OK (1.2s) from flight dashboard opens Settings Menu;
         //     Short-press OK on F5J dashboard when landed cycles landing bonus points
+        #[cfg(any(feature = "usb-msc", test))]
+        {
+            let raw_vbus = crate::usb::is_vbus_present();
+            if raw_vbus != self.usb_vbus_present {
+                self.usb_vbus_debounce_ms = self.usb_vbus_debounce_ms.saturating_add(dt_ms);
+                if self.usb_vbus_debounce_ms >= 120 {
+                    self.usb_vbus_present = raw_vbus;
+                    self.usb_vbus_debounce_ms = 0;
+                    if raw_vbus {
+                        if !flight.is_armed
+                            && !menu_active
+                            && !crate::usb::msc::is_active()
+                            && !crate::usb::passthrough::is_active()
+                        {
+                            menu_controller.open_at(crate::ui::menu::MenuState::UsbSelect, buzzer);
+                        }
+                    } else {
+                        if crate::usb::msc::is_active() {
+                            crate::usb::msc::stop();
+                        }
+                        if matches!(
+                            menu_controller.state,
+                            crate::ui::menu::MenuState::UsbSelect
+                                | crate::ui::menu::MenuState::UsbStorage
+                        ) {
+                            menu_controller.close(buzzer);
+                        }
+                        if storage.radio.usb_mode == 0 && !crate::usb::passthrough::is_active() {
+                            crate::usb::request_init(0);
+                        }
+                    }
+                }
+            } else {
+                self.usb_vbus_debounce_ms = 0;
+            }
+        }
+
         if !menu_active {
             if ok_held {
                 self.ok_hold_ms = self.ok_hold_ms.saturating_add(dt_ms);
@@ -1282,7 +1331,7 @@ impl BackgroundIdleManager {
             let soaring_auto = model.soaring.auto_log_enabled() && is_armed_or_unassigned;
             #[cfg(not(any(feature = "soaring", test)))]
             let soaring_auto = false;
-            let sd_log_active = sd_sw_active || soaring_auto;
+            let sd_log_active = !usb::msc::is_active() && (sd_sw_active || soaring_auto);
 
             if flight.just_armed {
                 self.telemetry_logger.reset();
@@ -1850,6 +1899,9 @@ pub fn run(ctx: crate::hal::PlatformContext, on_stable_runtime: Option<fn()>) ->
         if usb::passthrough::is_active() {
             usb::passthrough::tick(now);
         }
+        if usb::msc::is_active() {
+            usb::msc::tick();
+        }
         let dt_ms = (now.wrapping_sub(last_tick_ms)).min(100) as u16;
 
         let menu_active = menu_controller.is_active() || calib_wizard.is_active();
@@ -1920,7 +1972,7 @@ pub fn run(ctx: crate::hal::PlatformContext, on_stable_runtime: Option<fn()>) ->
 
         // Tier 3: Non-blocking WAV/PCM voice playback & periodic telemetry callouts
         #[cfg(feature = "voice-audio")]
-        if storage.radio.audio_enabled != 0 {
+        if storage.radio.audio_enabled != 0 && !usb::msc::is_active() {
             let alt_m = (flight_snapshot.telem.last_alt_ms != 0
                 && now.wrapping_sub(flight_snapshot.telem.last_alt_ms) < 5000)
                 .then_some(flight_snapshot.telem.alt_m);

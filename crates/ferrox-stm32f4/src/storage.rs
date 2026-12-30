@@ -485,6 +485,7 @@ impl<H: Qx7HalDescriptor> StorageBus for PocketEepromI2cBus<H> {
     }
 
     fn write_raw_sector(&mut self, lba: u32, buf: &[u8; 512]) -> Result<(), ()> {
+        // Guard MBR (LBA 0) and any pre-partition raw EEPROM/telemetry gap against accidental host/FS overwrites
         if lba == 0 {
             return Err(());
         }
@@ -494,5 +495,16 @@ impl<H: Qx7HalDescriptor> StorageBus for PocketEepromI2cBus<H> {
             }
         }
         self.sd_card.write_sector(lba, buf)
+    }
+
+    fn sd_sector_count(&mut self) -> u32 {
+        if self.sd_card.sector_count() == 0 {
+            if self.using_sd {
+                let _ = self.sd_card.refresh_sector_count();
+            } else {
+                let _ = self.sd_card.init();
+            }
+        }
+        self.sd_card.sector_count()
     }
 }

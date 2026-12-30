@@ -107,6 +107,11 @@ static mut PT_RX_BUF: [u8; PT_RX_CAP] = [0; PT_RX_CAP];
 static mut PT_RX_HEAD: usize = 0;
 static mut PT_RX_TAIL: usize = 0;
 
+static mut MSC_RX_BUF: [u8; CDC_PACKET_SIZE] = [0; CDC_PACKET_SIZE];
+static mut MSC_RX_LEN: usize = 0;
+static mut MSC_RX_READY: bool = false;
+static mut MSC_RESET_PENDING: bool = false;
+
 static mut LAST_REPORT: [u8; hid::REPORT_SIZE] = [0; hid::REPORT_SIZE];
 static mut LAST_HID_POLL_MS: u32 = 0;
 static mut LAST_TELEM_POLL_MS: u32 = 0;
@@ -195,14 +200,20 @@ unsafe fn ep0_arm_out() {
     // STUPCNT = 3, PKTCNT = 1, XFRSIZ = 64
     reg_write(doeptsiz(0), (3 << 29) | (1 << 19) | 64);
     let cur = reg_read(doepctl(0));
-    reg_write(doepctl(0), cur | EPCTL_EPENA | EPCTL_CNAK);
+    reg_write(
+        doepctl(0),
+        (cur & !(EPCTL_STALL | (1 << 30))) | EPCTL_EPENA | EPCTL_CNAK,
+    );
 }
 
 unsafe fn ep2_arm_out() {
     // PKTCNT = 1, XFRSIZ = 64
     reg_write(doeptsiz(2), (1 << 19) | (CDC_PACKET_SIZE as u32));
     let cur = reg_read(doepctl(2));
-    reg_write(doepctl(2), cur | EPCTL_EPENA | EPCTL_CNAK);
+    reg_write(
+        doepctl(2),
+        (cur & !(EPCTL_STALL | (1 << 30))) | EPCTL_EPENA | EPCTL_CNAK,
+    );
 }
 
 unsafe fn ep_in_send(ep: u8, data: &[u8]) -> bool {
@@ -257,10 +268,15 @@ unsafe fn ep0_stall() {
     CONTROL_STAGE = ControlStage::Idle;
     EP_IN_BUSY[0] = false;
     let in0 = reg_read(diepctl(0));
-    reg_write(diepctl(0), in0 | EPCTL_STALL);
+    reg_write(diepctl(0), (in0 & !(EPCTL_EPENA | (1 << 30))) | EPCTL_STALL);
     let out0 = reg_read(doepctl(0));
-    reg_write(doepctl(0), out0 | EPCTL_STALL);
-    ep0_arm_out();
+    reg_write(
+        doepctl(0),
+        (out0 & !(EPCTL_EPENA | (1 << 30))) | EPCTL_STALL,
+    );
+    // Keep STUPCNT=3 armed so DWC2 accepts the next SETUP packet (which auto-clears STALL)
+    // without re-enabling EP0 OUT while STALL is active.
+    reg_write(doeptsiz(0), (3 << 29) | (1 << 19) | 64);
 }
 
 unsafe fn configure_endpoints_for_mode(mode: UsbMode) {
@@ -277,8 +293,8 @@ unsafe fn configure_endpoints_for_mode(mode: UsbMode) {
         );
     }
 
-    // Enable EP2 IN/OUT (CDC Bulk, 64 B) & EP3 IN (CDC Notify Interrupt, 8 B) if Serial or Composite
-    if mode == UsbMode::Serial || mode == UsbMode::Composite {
+    // Enable EP2 IN/OUT (Bulk, 64 B) for Serial, Composite, or Mass Storage
+    if mode == UsbMode::Serial || mode == UsbMode::Composite || mode == UsbMode::Storage {
         reg_write(
             diepctl(2),
             (CDC_PACKET_SIZE as u32)
@@ -293,7 +309,10 @@ unsafe fn configure_endpoints_for_mode(mode: UsbMode) {
             (CDC_PACKET_SIZE as u32) | EPCTL_USBAEP | EP_TYPE_BULK | EPCTL_SD0PID,
         );
         ep2_arm_out();
+    }
 
+    // Enable EP3 IN (CDC Notify Interrupt, 8 B) for Serial or Composite
+    if mode == UsbMode::Serial || mode == UsbMode::Composite {
         reg_write(
             diepctl(3),
             8u32 | EPCTL_USBAEP | EP_TYPE_INTR | (3 << 22) | EPCTL_SD0PID | EPCTL_SNAK,
@@ -328,23 +347,45 @@ impl UsbDriver for Stm32f4UsbDriver {
             SETUP_VALID = false;
             EP0_OUT_LEN = 0;
             EP_IN_BUSY = [false; 4];
+            MSC_RX_LEN = 0;
+            MSC_RX_READY = false;
+            MSC_RESET_PENDING = false;
             PT_RX_HEAD = 0;
             PT_RX_TAIL = 0;
             SERIAL_HANDLER = SerialHandler::new();
 
             let rcc = &*pac::RCC::ptr();
 
+            // Always enable GPIOA and configure PA9 (USB_VBUS, 5V-tolerant FT pin per RM0090)
+            // as floating input so cable plug-in is detected even when usb_mode == Off.
+            rcc.ahb1enr.modify(|r, w| w.bits(r.bits() | (1 << 0)));
+            let _ = rcc.ahb1enr.read().bits();
+            let gpioa = &*pac::GPIOA::ptr();
+            gpioa.moder.modify(|r, w| w.bits(r.bits() & !(0x03 << 18)));
+            gpioa.pupdr.modify(|r, w| w.bits(r.bits() & !(0x03 << 18)));
+
             if usb_mode == UsbMode::Off {
                 if (rcc.ahb2enr.read().bits() & (1 << 7)) != 0 {
-                    // Soft-disconnect D+ pull-up before gating clock
+                    // Soft-disconnect D+ pull-up long enough for host detach (>= 20 ms SE0)
                     let dctl = reg_read(OTG_DCTL);
                     reg_write(OTG_DCTL, dctl | (1 << 1));
                     reg_write(OTG_GAHBCFG, 0);
-                    cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 5);
+                    (&*pac::IWDG::ptr()).kr.write(|w| w.bits(0xAAAA));
+                    cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 20);
                 }
                 rcc.ahb2enr.modify(|r, w| w.bits(r.bits() & !(1 << 7)));
                 let _ = rcc.ahb2enr.read().bits();
                 return;
+            }
+
+            // If OTG_FS was already active (mode switch or bootloader state), hold soft-disconnect
+            // for >= 25 ms so the USB host registers a clean detach before re-enumeration.
+            if (rcc.ahb2enr.read().bits() & (1 << 7)) != 0 {
+                let dctl = reg_read(OTG_DCTL);
+                reg_write(OTG_DCTL, dctl | (1 << 1));
+                reg_write(OTG_GAHBCFG, 0);
+                (&*pac::IWDG::ptr()).kr.write(|w| w.bits(0xAAAA));
+                cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 25);
             }
 
             // 1. Enable GPIOA (AHB1 bit 0) and OTG_FS (AHB2 bit 7) with read-back delay (ES0182 §2.1.13)
@@ -378,8 +419,9 @@ impl UsbDriver for Stm32f4UsbDriver {
             rcc.ahb2rstr.modify(|r, w| w.bits(r.bits() & !(1 << 7)));
             let _ = rcc.ahb2rstr.read().bits();
 
-            // 4. Ungate PHY clock and wait for AHB master idle
+            // 4. Ungate PHY clock and select internal FS PHY (PHYSEL=1) before CSRST (RM0090 §34.17.1)
             reg_write(OTG_PCGCCTL, 0);
+            reg_write(OTG_GUSBCFG, 1 << 6);
             let mut timeout = 200_000u32;
             while (reg_read(OTG_GRSTCTL) & (1 << 31)) == 0 && timeout > 0 {
                 timeout -= 1;
@@ -396,17 +438,20 @@ impl UsbDriver for Stm32f4UsbDriver {
                 timeout -= 1;
             }
 
-            // 6. Activate FS transceiver with NOVBUSSENS=1 (RM0090 §34.17.13)
+            // 6. Keep D+ disconnected (SDIS=1), then activate FS transceiver with NOVBUSSENS=1
+            //    (RM0090 §34.16.12: PWRDWN=1 wakes the 48 MHz PHY clock needed for FIFO flushes,
+            //    while SDIS=1 keeps the D+ pull-up detached until all registers/IRQs are ready).
+            reg_write(OTG_DCTL, 1 << 1);
             reg_write(OTG_GCCFG, (1 << 16) | (1 << 21));
 
             // 7. Force Device Mode (FDMOD=1), PHYSEL=1, TRDT=6 (valid for HCLK >= 32 MHz, RM0033/RM0090)
             reg_write(OTG_GUSBCFG, (1 << 30) | (6 << 10) | (1 << 6));
-            // RM0033/RM0090: wait >= 25 ms after forcing device mode
+            // RM0033/RM0090 §34.17.3: wait >= 25 ms after forcing device mode (D+ remains detached via SDIS=1)
+            (&*pac::IWDG::ptr()).kr.write(|w| w.bits(0xAAAA));
             cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 30);
 
-            // 8. Device configuration: Full-Speed (DSPD = 0b11), non-zero-length status OUT handshake = 0
+            // 8. Device configuration: Full-Speed (DSPD = 0b11), keep SDIS=1 during FIFO/IRQ setup
             reg_write(OTG_DCFG, 0x03);
-            // Soft disconnect while configuring FIFOs
             reg_write(OTG_DCTL, 1 << 1);
 
             // 9. Configure RX & TX FIFOs (total = 272 <= 320 words)
@@ -419,7 +464,11 @@ impl UsbDriver for Stm32f4UsbDriver {
             flush_tx_fifos();
             flush_rx_fifo();
 
-            // 10. Clear pending interrupts and unmask device events
+            // 10. Clear pending endpoint/global interrupts and unmask device events
+            for ep in 0..4u8 {
+                reg_write(diepint(ep), 0xFF);
+                reg_write(doepint(ep), 0xFF);
+            }
             reg_write(OTG_GINTSTS, 0xFFFF_FFFF);
             reg_write(OTG_DIEPMSK, EPINT_XFRC);
             reg_write(OTG_DOEPMSK, EPINT_XFRC | DOEPINT_STUP);
@@ -430,13 +479,13 @@ impl UsbDriver for Stm32f4UsbDriver {
             );
             reg_write(OTG_GAHBCFG, 1 << 0); // Global interrupt enable
 
-            // 11. Set NVIC priority (below SysTick/USART2) and unmask OTG_FS IRQ
+            // 11. Set NVIC priority (below SysTick/USART2) and unmask OTG_FS IRQ before attaching D+
             let mut cp = cortex_m::peripheral::Peripherals::steal();
             cp.NVIC.set_priority(pac::Interrupt::OTG_FS, 0x50);
             cortex_m::peripheral::NVIC::unpend(pac::Interrupt::OTG_FS);
             cortex_m::peripheral::NVIC::unmask(pac::Interrupt::OTG_FS);
 
-            // 12. Clear SDIS to attach D+ pull-up and trigger host enumeration
+            // 12. Clear SDIS to attach the internal 1.5 kOhm D+ pull-up and trigger host enumeration
             reg_write(OTG_DCTL, 0);
         }
     }
@@ -451,7 +500,11 @@ impl UsbDriver for Stm32f4UsbDriver {
     ) {
         unsafe {
             let mode = CURRENT_MODE;
-            if mode == UsbMode::Off || CONFIG_VALUE == 0 || PASSTHROUGH_ACTIVE {
+            if mode == UsbMode::Off
+                || mode == UsbMode::Storage
+                || CONFIG_VALUE == 0
+                || PASSTHROUGH_ACTIVE
+            {
                 return;
             }
 
@@ -521,6 +574,17 @@ impl UsbDriver for Stm32f4UsbDriver {
         unsafe { CONFIG_VALUE != 0 }
     }
 
+    fn is_vbus_present(&self) -> bool {
+        unsafe {
+            let rcc = &*pac::RCC::ptr();
+            if (rcc.ahb1enr.read().bits() & (1 << 0)) == 0 {
+                return false;
+            }
+            let gpioa = &*pac::GPIOA::ptr();
+            (gpioa.idr.read().bits() & (1 << 9)) != 0
+        }
+    }
+
     fn set_passthrough_mode(&mut self, enabled: bool) {
         cortex_m::interrupt::free(|_| unsafe {
             PASSTHROUGH_ACTIVE = enabled;
@@ -546,6 +610,20 @@ impl UsbDriver for Stm32f4UsbDriver {
 
     fn read_raw(&mut self, buf: &mut [u8]) -> usize {
         cortex_m::interrupt::free(|_| unsafe {
+            if CURRENT_MODE == UsbMode::Storage {
+                if !MSC_RX_READY {
+                    return 0;
+                }
+                let n = MSC_RX_LEN.min(buf.len());
+                buf[..n].copy_from_slice(&MSC_RX_BUF[..n]);
+                MSC_RX_READY = false;
+                MSC_RX_LEN = 0;
+                if (reg_read(doepctl(2)) & EPCTL_EPENA) == 0 {
+                    ep2_arm_out();
+                }
+                return n;
+            }
+
             let mut n = 0usize;
             while n < buf.len() && PT_RX_TAIL != PT_RX_HEAD {
                 buf[n] = PT_RX_BUF[PT_RX_TAIL];
@@ -554,7 +632,10 @@ impl UsbDriver for Stm32f4UsbDriver {
             }
             let used = (PT_RX_HEAD + PT_RX_CAP - PT_RX_TAIL) % PT_RX_CAP;
             let free = (PT_RX_CAP - 1).saturating_sub(used);
-            if PASSTHROUGH_ACTIVE && free >= CDC_PACKET_SIZE && (reg_read(doepctl(2)) & EPCTL_EPENA) == 0 {
+            if PASSTHROUGH_ACTIVE
+                && free >= CDC_PACKET_SIZE
+                && (reg_read(doepctl(2)) & EPCTL_EPENA) == 0
+            {
                 ep2_arm_out();
             }
             n
@@ -577,6 +658,20 @@ impl UsbDriver for Stm32f4UsbDriver {
             }
         })
     }
+
+    fn take_msc_reset(&mut self) -> bool {
+        cortex_m::interrupt::free(|_| unsafe { core::mem::take(&mut MSC_RESET_PENDING) })
+    }
+
+    fn stall_bulk_in(&mut self) {
+        cortex_m::interrupt::free(|_| unsafe {
+            if CURRENT_MODE == UsbMode::Storage {
+                let cur = reg_read(diepctl(2));
+                reg_write(diepctl(2), (cur & !(EPCTL_EPENA | (1 << 30))) | EPCTL_STALL);
+                EP_IN_BUSY[2] = true;
+            }
+        });
+    }
 }
 
 #[interrupt]
@@ -593,6 +688,9 @@ fn OTG_FS() {
             SETUP_VALID = false;
             EP0_OUT_LEN = 0;
             EP_IN_BUSY = [false; 4];
+            MSC_RX_LEN = 0;
+            MSC_RX_READY = false;
+            MSC_RESET_PENDING = false;
 
             // Reset device address to 0
             let dcfg = reg_read(OTG_DCFG);
@@ -602,6 +700,10 @@ fn OTG_FS() {
             flush_rx_fifo();
 
             for ep in 0..4u8 {
+                let in_ctl = reg_read(diepctl(ep));
+                reg_write(diepctl(ep), (in_ctl & !(EPCTL_STALL | EPCTL_EPENA | (1 << 30))) | EPCTL_SNAK);
+                let out_ctl = reg_read(doepctl(ep));
+                reg_write(doepctl(ep), (out_ctl & !(EPCTL_STALL | EPCTL_EPENA | (1 << 30))) | EPCTL_SNAK);
                 reg_write(diepint(ep), 0xFF);
                 reg_write(doepint(ep), 0xFF);
             }
@@ -659,7 +761,13 @@ fn OTG_FS() {
                         if bcnt > take {
                             fifo_discard(bcnt - take);
                         }
-                        if PASSTHROUGH_ACTIVE {
+                        if CURRENT_MODE == UsbMode::Storage {
+                            if take > 0 && !MSC_RX_READY {
+                                MSC_RX_BUF[..take].copy_from_slice(&buf[..take]);
+                                MSC_RX_LEN = take;
+                                MSC_RX_READY = true;
+                            }
+                        } else if PASSTHROUGH_ACTIVE {
                             for &b in &buf[..take] {
                                 let next = (PT_RX_HEAD + 1) % PT_RX_CAP;
                                 if next != PT_RX_TAIL {
@@ -680,8 +788,10 @@ fn OTG_FS() {
             }
         }
 
-        // 4. OUT Endpoint Interrupts
-        if (gintsts & GINT_OEPINT) != 0 {
+        // 4. OUT Endpoint Interrupts (re-read GINTSTS after draining RXFLVL so SETUP/XFRC
+        //    latched during FIFO pop are serviced immediately on the same ISR entry)
+        let gintsts_ep = reg_read(OTG_GINTSTS);
+        if ((gintsts | gintsts_ep) & GINT_OEPINT) != 0 {
             let oep_bits = (reg_read(OTG_DAINT) >> 16) & 0xFFFF;
 
             if (oep_bits & (1 << 0)) != 0 {
@@ -720,22 +830,28 @@ fn OTG_FS() {
                 let flags = reg_read(doepint(2));
                 reg_write(doepint(2), flags);
                 if (flags & EPINT_XFRC) != 0 {
-                    let can_arm = if PASSTHROUGH_ACTIVE {
-                        let used = (PT_RX_HEAD + PT_RX_CAP - PT_RX_TAIL) % PT_RX_CAP;
-                        let free = (PT_RX_CAP - 1).saturating_sub(used);
-                        free >= CDC_PACKET_SIZE
+                    if CURRENT_MODE == UsbMode::Storage {
+                        if !MSC_RX_READY {
+                            ep2_arm_out();
+                        }
                     } else {
-                        SERIAL_HANDLER.rx_free() >= CDC_PACKET_SIZE
-                    };
-                    if can_arm {
-                        ep2_arm_out();
+                        let can_arm = if PASSTHROUGH_ACTIVE {
+                            let used = (PT_RX_HEAD + PT_RX_CAP - PT_RX_TAIL) % PT_RX_CAP;
+                            let free = (PT_RX_CAP - 1).saturating_sub(used);
+                            free >= CDC_PACKET_SIZE
+                        } else {
+                            SERIAL_HANDLER.rx_free() >= CDC_PACKET_SIZE
+                        };
+                        if can_arm {
+                            ep2_arm_out();
+                        }
                     }
                 }
             }
         }
 
         // 5. IN Endpoint Interrupts
-        if (gintsts & GINT_IEPINT) != 0 {
+        if ((gintsts | gintsts_ep) & GINT_IEPINT) != 0 {
             let iep_bits = reg_read(OTG_DAINT) & 0xFFFF;
 
             for ep in 0..4u8 {
@@ -785,6 +901,37 @@ unsafe fn handle_standard_request(
             // GET_STATUS
             let zero = [0u8, 0u8];
             ep0_start_in(&zero, w_length);
+        }
+        0x01 => {
+            // CLEAR_FEATURE (ENDPOINT_HALT for MSC BOT recovery)
+            if (bm_request_type & 0x1F) == 0x02 && w_value == 0 {
+                let ep = (w_index & 0x0F) as u8;
+                let is_in = (w_index & 0x80) != 0;
+                if ep == 2 {
+                    if is_in {
+                        let cur = reg_read(diepctl(2));
+                        reg_write(
+                            diepctl(2),
+                            (cur & !(EPCTL_STALL | EPCTL_EPENA | (1 << 30)))
+                                | EPCTL_SD0PID
+                                | EPCTL_SNAK,
+                        );
+                        EP_IN_BUSY[2] = false;
+                    } else {
+                        let cur = reg_read(doepctl(2));
+                        reg_write(
+                            doepctl(2),
+                            (cur & !(EPCTL_STALL | EPCTL_EPENA | (1 << 30))) | EPCTL_SD0PID,
+                        );
+                        if CURRENT_MODE == UsbMode::Storage && !MSC_RX_READY {
+                            ep2_arm_out();
+                        }
+                    }
+                }
+                ep0_send_zlp();
+            } else {
+                ep0_stall();
+            }
         }
         0x05 => {
             // SET_ADDRESS: on STM32 OTG_FS DWC2, write DCFG.DAD BEFORE Status IN ZLP (RM0090 §34.17.6)
@@ -858,6 +1005,11 @@ unsafe fn handle_class_request(
                 let bytes = CURRENT_LINE_CODING.to_bytes();
                 ep0_start_in(&bytes, w_length);
             }
+            0xFE if CURRENT_MODE == UsbMode::Storage => {
+                // MSC GET_MAX_LUN (0 = single LUN)
+                let max_lun = [0u8];
+                ep0_start_in(&max_lun, w_length);
+            }
             _ => ep0_stall(),
         }
     } else {
@@ -870,6 +1022,15 @@ unsafe fn handle_class_request(
             }
             0x22 => {
                 // SET_CONTROL_LINE_STATE (DTR/RTS)
+                ep0_send_zlp();
+            }
+            0xFF if CURRENT_MODE == UsbMode::Storage => {
+                // MSC BULK_ONLY_MASS_STORAGE_RESET
+                MSC_RESET_PENDING = true;
+                MSC_RX_READY = false;
+                MSC_RX_LEN = 0;
+                EP_IN_BUSY[2] = false;
+                ep2_arm_out();
                 ep0_send_zlp();
             }
             _ => ep0_stall(),
