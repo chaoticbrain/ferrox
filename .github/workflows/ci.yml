@@ -3,97 +3,110 @@ name: CI/CD
 on:
   push:
     branches: [ "main", "dev" ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.agents/**'
+      - 'LICENSE'
   pull_request:
     branches: [ "main", "dev" ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.agents/**'
+      - 'LICENSE'
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  check-and-build:
-    name: Check, Clippy & Build
+  clippy:
+    name: Clippy (-D warnings)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust toolchain & cache
+        uses: ./.github/actions/setup-rust
         with:
           targets: thumbv6m-none-eabi, thumbv7em-none-eabihf
-          components: clippy, rustfmt, llvm-tools-preview
+          components: clippy
+          cache-key: clippy
 
-      - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-
-      - name: Run clippy (-D warnings)
+      - name: Run clippy
         run: |
+          set -euo pipefail
           cargo clippy -p ferrox-i6s --target thumbv6m-none-eabi -- -D warnings
           cargo clippy -p ferrox-i6x --target thumbv6m-none-eabi -- -D warnings
           cargo clippy -p ferrox-f4 --target thumbv7em-none-eabihf -- -D warnings
           cargo clippy -p ferrox-f4 --no-default-features --features zorro,full --target thumbv7em-none-eabihf -- -D warnings
 
+  test:
+    name: Host Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Rust toolchain & cache
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: host-tests
+
       - name: Run host unit tests
         run: |
-          cargo test-host-i6s
-          cargo test-host-i6x
-          cargo test-host-pocket
-          cargo test-host-gx12
+          set -euo pipefail
+          {
+            echo "### Host Unit Tests"
+            echo ""
+            echo "| Suite | Result |"
+            echo "|---|---|"
+          } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Install cargo-binutils
-        run: cargo install cargo-binutils || true
-
-      - name: Build & package all board binaries (.bin, -sd.bin, .elf)
-        run: |
-          mkdir -p ci-artifacts
-
-          for board in i6s i6x; do
-            pkg="ferrox-${board}"
-            cargo build --release -p "${pkg}" --target thumbv6m-none-eabi
-            cargo objcopy -p "${pkg}" --bin "${pkg}" --release --target thumbv6m-none-eabi -- -O binary "ci-artifacts/${pkg}.bin"
-            cp "target/thumbv6m-none-eabi/release/${pkg}" "ci-artifacts/${pkg}.elf"
+          for suite in test-host-i6s test-host-i6x test-host-pocket test-host-zorro test-host-gx12; do
+            echo "::group::cargo ${suite}"
+            out="$(cargo "${suite}" 2>&1 | tee /dev/stderr)"
+            echo "::endgroup::"
+            result="$(printf '%s\n' "${out}" | grep -E '^test result:' | tail -n1 || echo 'completed')"
+            echo "| \`${suite}\` | ${result} |" >> "${GITHUB_STEP_SUMMARY}"
           done
 
-          for board in pocket boxer zorro tx12 qx7 tprov2 t12 x9d x9e at9spro gx12; do
-            cargo build --release -p ferrox-f4 --no-default-features --features "${board},full" --target thumbv7em-none-eabihf
-            cargo objcopy -p ferrox-f4 --bin ferrox-f4 --release --no-default-features --features "${board},full" --target thumbv7em-none-eabihf -- -O binary "ci-artifacts/ferrox-${board}.bin"
-            cp "target/thumbv7em-none-eabihf/release/ferrox-f4" "ci-artifacts/ferrox-${board}.elf"
-            ./tools/build-sd-bin.sh "${board}" "ci-artifacts/ferrox-${board}-sd.bin"
-          done
+  firmware:
+    name: Build Firmware
+    uses: ./.github/workflows/_build-firmware.yml
+    with:
+      include-hex: false
+      artifact-name: ${{ github.event_name == 'pull_request' && format('firmware-pr-{0}', github.event.pull_request.number) || format('firmware-run-{0}', github.run_id) }}
+      retention-days: ${{ github.event_name == 'pull_request' && 7 || 1 }}
 
-          (cd ci-artifacts && sha256sum *.bin *.elf > sha256sums.txt)
-
-      - name: Check binary footprints
-        run: |
-          cargo size -p ferrox-i6s --bin ferrox-i6s --release --target thumbv6m-none-eabi -- -A
-          cargo size -p ferrox-i6x --bin ferrox-i6x --release --target thumbv6m-none-eabi -- -A
-          cargo size -p ferrox-f4 --bin ferrox-f4 --release --target thumbv7em-none-eabihf -- -A
-
-      - name: Upload PR firmware artifacts
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+  publish:
+    name: Publish Rolling Pre-release
+    needs: [ clippy, test, firmware ]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download merged firmware bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: firmware-pr-${{ github.event.pull_request.number }}
-          path: ci-artifacts/
-          retention-days: 7
+          name: ${{ needs.firmware.outputs.artifact-name }}
+          path: ci-artifacts
 
       - name: Publish rolling pre-release
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ github.ref == 'refs/heads/main' && 'latest' || 'dev-latest' }}
           name: ${{ github.ref == 'refs/heads/main' && 'Latest (main)' || 'Latest (dev)' }}

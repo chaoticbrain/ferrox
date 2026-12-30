@@ -1,0 +1,37 @@
+name: Setup Rust Toolchain & Cache
+description: Install Rust stable toolchain with requested targets/components and configure Swatinem/rust-cache.
+
+inputs:
+  targets:
+    description: Comma-separated list of rustup targets to install.
+    required: false
+    default: ''
+  components:
+    description: Comma-separated list of rustup components to install.
+    required: false
+    default: ''
+  cache-key:
+    description: Shared cache key prefix for Swatinem/rust-cache.
+    required: false
+    default: 'default'
+  cache:
+    description: Whether to enable Swatinem/rust-cache.
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust stable toolchain
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      with:
+        toolchain: stable
+        targets: ${{ inputs.targets }}
+        components: ${{ inputs.components }}
+
+    - name: Cache Cargo registry and build artifacts
+      if: ${{ inputs.cache == 'true' }}
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        cache-on-failure: true
