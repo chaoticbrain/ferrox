@@ -176,6 +176,7 @@ python3 tools/build-sd-bin.py tx12
 
 ### User and Hardware Support Guides
 - [User Guide](docs/USER_GUIDE.md): Controls, dashboard pages, menu tree, timers, flashing, and safety interlocks.
+- [UI Walkthrough](docs/UI_WALKTHROUGH.md): ASCII screenshots of every boot, dashboard, overlay, and menu screen.
 - [Hardware Support Matrix](docs/HARDWARE_SUPPORT.md): Verified vs. Experimental status, per-board controls, RF routing, and deferred hardware features.
 - [Pilot Hardware Tester Field Guide](docs/TESTER_FIELD_GUIDE.md): SD bootloader flashing, 5-minute test checklist, and rollback steps.
 - [Hall Effect Gimbal Upgrade Guide](docs/HALL_GIMBALS.md): 3.3 V wiring, `HALL` mode toggle, and calibration.
