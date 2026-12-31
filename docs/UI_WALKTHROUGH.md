@@ -5,9 +5,13 @@ Each mockup is based on the drawing code in `crates/ferrox-core/src/ui/`,
 `calib.rs`, `runtime.rs`, and `board/`. It follows the code's text strings, layout order,
 and widgets.
 
+> **Code baseline:** the `dev` branch (upstream `ferrox-rc/ferrox`, commit `8f307c4`).
+>
 > **Reference target:** FlySky FS-i6X (128 x 64 monochrome ST7567 LCD, AFHDS 2A
 > internal RF). Other radios use the same screens. The labels that differ per board
 > (switch names, pin names, menu entries behind feature flags) are noted where they occur.
+> Screens that need the `advanced-telem` feature (on by default for STM32F4 builds, opt-in
+> for STM32F0) are marked as such.
 
 ---
 
@@ -82,6 +86,8 @@ Power on
  └─ (bootloader keys) DFU Bootloader                │
                                                     ▼
 Flight Dashboard  P1 … P5  (+ Touch Trim, + MultiSwitch pages, + F5J page)
+ │   opens on the page set in Radio Setup → Start Pg
+ │   popup: USB CONNECTED (F4 with usb-msc, when a USB cable is plugged in)
  │   overlays: Timer Reset, Shutdown, Bind footer
  │
  └─ Hold OK ─► SETTINGS MENU
@@ -90,8 +96,12 @@ Flight Dashboard  P1 … P5  (+ Touch Trim, + MultiSwitch pages, + F5J page)
      │   ├─ Timers: [SETUP] ────► TIMER n SETUP
      │   ├─ Protocol ───────────► PROTOCOL SETUP
      │   │                          ├─ [Configure Module] ─► CRSF DEVICES ─► CRSF CONFIG
-     │   │                          └─ [Forward Prog] ─────► DSM FORWARD PROG
+     │   │                          ├─ [Forward Prog] ─────► DSM FORWARD PROG
+     │   │                          ├─ Failsafe ───────────► FAILSAFE SETUP / CRSF FAILSAFE / DSM FAILSAFE
+     │   │                          ├─ [ISRM / RX Tools] ──► ISRM / RX TOOLS ─► ACCESS REGISTER / BIND / RX SETTINGS  (rf-pxx2)
+     │   │                          └─ [ACCESS RX Opts] / [FrSky Gyro Suite] / [HoTT RX Menu] ─► RX config tools  (rx-config)
      │   ├─ Telemetry: [SETUP] ─► TELEM DASH SETUP
+     │   ├─ SD Backup ──────────► SD MODEL BACKUP ─► IMPORT SD -> Mnn   (feature: sd-logging)
      │   ├─ Vario: [SETUP] ─────► VARIO SETUP
      │   ├─ Soaring ────────────► SOARING / F5J SETUP        (feature: soaring)
      │   └─ Logic Sw: [L1..L8] ─► LOGICAL SWITCHES
@@ -105,6 +115,7 @@ Flight Dashboard  P1 … P5  (+ Touch Trim, + MultiSwitch pages, + F5J page)
      ├─ Outputs ────────────────► OUTPUTS ─► OUTPUT CHn
      ├─ Radio Setup ────────────► RADIO SETUP
      │                             ├─ USB Passthru ─► USB PASSTHROUGH   (feature: usb-passthrough)
+     │                             ├─ USB Storage ──► USB STORAGE (SD)  (feature: usb-msc, F4)
      │                             ├─ Flash Multi ──► FLASH MULTI (SD)  (feature: sd-logging, F4)
      │                             ├─ Hardware Ext ─► HARDWARE EXT
      │                             └─ Input Modes ──► INPUT MODES
@@ -256,7 +267,8 @@ enough travel. Configured pots appear on the right.
 Source: `ui/dashboard/`. The dashboard has 5 base pages. Touch radios add a 6th page
 (Touch Trim). CRSF models can add one page per enabled MultiSwitch slot, and models with
 soaring enabled add one F5J page. `UP` / `DN` (or the scroll wheel) cycle through the
-pages. Hold `OK` to open the menu.
+pages. Hold `OK` to open the menu. The page shown at power-on is set in
+**Radio Setup → Start Pg** (`P1 GIMBALS`, `P2 CH1-10`, `P3 CH11-18`, `P4 FLIGHT`, `P5 TELEM`).
 
 ### 2.0 Status Bar (all dashboard pages)
 
@@ -367,9 +379,15 @@ gauge and the pulse width in microseconds.
 +--------------------------------+
 ```
 
-### 2.4 P4/5: Model Dashboard
+### 2.4 P4/5: Model Dashboard and Flight View
 
-Source: `pages/model.rs`. The page shows the model name and type, receiver ID, throttle
+Source: `pages/model.rs`. P4 has two views, picked per model in
+**Model Setup → Telemetry: [SETUP] → P4 View**. Builds without `advanced-telem` (default
+STM32F0) always show the classic **Model Dashboard**.
+
+#### Model Dashboard (`P4 View: MODEL`)
+
+The page shows the model name and type, receiver ID, throttle
 curve summary, and live RX voltage plus RSSI (LQ on CRSF). A trailing `*` marks a value
 older than 2.5 s.
 
@@ -389,7 +407,36 @@ older than 2.5 s.
 
 With no telemetry, the last line shows the protocol state instead, for example
 `AFHDS2A: DISCONNECTED`, `CRSF: DISCONNECTED`, `MPM: NO TELEM`, `CC2500: NO TELEM`, or
-`DSM: NO TELEM`. On CRSF the RSSI field becomes `LQ: 98%`.
+`DSM: NO TELEM`, or `ISRM: NO TELEM`. On CRSF the RSSI field becomes `LQ: 98%`.
+
+#### Flight View (`P4 View: FLIGHT`, `advanced-telem`)
+
+Two large `8x12` hero tiles show any two sensors or timers (default `TIMER 1` and
+`RX BAT`, set by `P4 Left` / `P4 Rght`). Below them are the four trim values, an arm badge,
+and the same switch and pot strip as P1. A tile inverts and blinks when its value is in
+alarm, and a `*` marks a stale value.
+
+```
++--------------------------------+
+|MODEL 01    ||||  L:98% 7.81V[#]|
+|--------------------------------|
+| TIMER 1        | RX BAT        |
+|  _         _   |  _      _     |
+| | ||_|.  | _|  | |_    | _|    |
+| |_|  |.  ||_   |  _|.  ||_ \/  |
+|----------------+---------------|
+|A:+3 E:-2 T:0 R:0          SAFE |
+|                                |
+| A ^  B -  C v  D ^  VR [--#--] |
+|                        [----#] |
+|--------------------------------|
+|P4/5                 FLIGHT VIEW|
++--------------------------------+
+```
+
+The hero values use a large bold `8x12` font (drawn here as seven-segment digits). The
+badge reads `SAFE`, or an inverted `ARM` while armed. Models without an arm switch show
+their model type there instead (for example `AIRPLANE`).
 
 ### 2.5 P5/5: Telemetry Sensors (AFHDS 2A / MPM / DSM)
 
@@ -409,8 +456,19 @@ Source: `pages/telemetry.rs`, default slot layout.
 +--------------------------------+
 ```
 
-`mRSS` and `mRX` are the session minimums. MPM / CC2500 show RSSI in `dB`.
+`mRSS` and `mRX` are the session minimums. MPM / CC2500 / ISRM show RSSI in `dB`.
 The link line reads `LINK: DISC` when the receiver is lost.
+
+**With `advanced-telem`**, every P5 layout (this one, CRSF Link Diag, and the custom
+tiles) gets a session min/max mode. Press `OK` / `ENT` to cycle `LIVE` → `MIN` → `MAX`.
+The values switch to the session minimum or maximum, and the footer changes:
+
+```
+|--------------------------------|
+|P5/5          LIVE    OK:Min/Max|   LIVE (normal)
+|--------------------------------|
+|P5/5         [MIN]       OK:Mode|   MIN or MAX view (badge inverted)
+```
 
 ### 2.6 P5/5: CRSF Link Diagnostics (CRSF / ELRS)
 
@@ -452,8 +510,49 @@ A `*` marks stale data, and an unused slot shows `SLOT OFF`.
 ```
 
 Available sensors: RX BAT, LINK Q / RSSI, TX BAT, CURRENT, CAP mAh, PWR mW, SNR dB, RATE,
-ANTENNA, PKTS TX, PKTS RX, TIMER, VSPD, ALT, CELLS, RPM, TEMP, GSPD, SATS, HDG, PITCH,
-ROLL, 1RSS, 2RSS, GALT, TRSS, TQLY, TSNR.
+ANTENNA, PKTS TX, PKTS RX, TIMER 1 to TIMER 4, VSPD, ALT, CELLS, RPM, TEMP, GSPD, SATS,
+HDG, PITCH, ROLL, 1RSS, 2RSS, GALT, TRSS, TQLY, TSNR.
+
+Without `advanced-telem` the footer reads `P5/5  CUSTOM TELEM`. With it, the footer is the
+LIVE/MIN/MAX footer shown above.
+
+#### 6-Tile Layout (`P5 Layout: 6-TILE`, `advanced-telem`)
+
+Compact rows: a short label on the left and the value right-aligned in each half.
+
+```
++--------------------------------+
+|MODEL 01    ||||  L:98% 7.81V[#]|
+|--------------------------------|
+| RXV       5.12V| CAP        420|
+|----------------+---------------|
+| LQ          98%| PWR        250|
+|----------------+---------------|
+| T1        04:12| ALT        86m|
+|                |               |
+|--------------------------------|
+|P5/5          LIVE    OK:Min/Max|
++--------------------------------+
+```
+
+#### 8-Tile Layout (`P5 Layout: 8-TILE`, `advanced-telem`)
+
+```
++--------------------------------+
+|MODEL 01    ||||  L:98% 7.81V[#]|
+|--------------------------------|
+| RXV       5.12V| CAP        420|
+| LQ          98%| PWR        250|
+| T1        04:12| ALT        86m|
+| VSP     +1.2m/s| CUR       4.2A|
+|                |               |
+|--------------------------------|
+|P5/5          LIVE    OK:Min/Max|
++--------------------------------+
+```
+
+Short labels: `RXV RSS/LQ TXV CUR CAP PWR SNR RAT ANT TXP RXP T1..T4 VSP ALT CEL RPM TMP
+GSP SAT HDG PIT ROL 1RS 2RS GAL TRS TQL TSN`.
 
 ### 2.8 Touch Trim Page (i6S / touch radios only)
 
@@ -500,7 +599,39 @@ On touch radios the footer reads `Hold:Menu`. Without CRSF the page shows only
 
 ### 2.10 F5J / F3K Soaring Page (`soaring` feature)
 
-Source: `pages/f5j.rs`. The top row shows the start height, max and min altitude, and a
+Source: `pages/f5j.rs`. The page has two views. It opens on the **Competition HUD**, and
+a short press of `OK` / `ENT` switches to the **altitude graph** and back. Hold `ESC` for 1 s
+to reset to `RDY` for the next round.
+
+#### Competition HUD (default)
+
+A large `12x20` working-time countdown (drawn here as seven-segment digits) sits on the left (it shows `+0:12` style overtime,
+inverted). On the right is the phase badge (inverted during `MOT`, `ZOOM` and after
+landing) and a phase-dependent line: `M:12/30s` while the motor runs, `Z:07s` during the
+zoom window, `ST:182m` (start height) while gliding, or `S:982.4` (score) after landing.
+
+```
++--------------------------------+
+|MODEL 01    ||||  L:98% 7.81V[#]|
+|--------------------------------|
+|  _  _   _  _    |F5J GLD      ||
+| | ||_ . _| _|   +-------------+|
+| |_||_|.|_  _|    ST:182m       |
+|                                |
+|----------------+---------------|
+|FLT 03:37       |MOT 30s        |
+|ALT 164m        |VAR +0.8       |
+|--------------------------------|
+|  [OK] Graph   [HOLD ESC] Rst   |
++--------------------------------+
+```
+
+The bottom strip shows flight time, motor run time (or `BNS 50pt` after landing), live
+altitude, and vario (or `RX 4.02V`, or `MAX 204m` when no vario is available).
+
+#### Altitude Graph (`OK` from the HUD)
+
+The top row shows the start height, max and min altitude, and a
 phase/time badge (`RDY` `MOT` `ZOOM` `GLD`). The badge inverts during the motor and zoom
 phases and after landing. Below it is an auto-scaling altitude graph over a 15-minute
 time axis.
@@ -523,6 +654,28 @@ time axis.
 
 After landing, the right-hand overlay shows the landing bonus and net score, for example
 `B:50 S:982.4`. A `!` after the start height marks a restart.
+
+#### Touchdown Landing-Bonus Prompt
+
+On confirmed touchdown, the radio jumps to this page and asks for the landing bonus
+(`0..50` points in steps of 5) while showing the live FAI net score.
+
+```
++--------------------------------+
+|MODEL 01    ||||  L:98% 7.81V[#]|
+|####TOUCHDOWN! LAND BONUS#######|
+|                                |
+|             _  _               |
+|        /   |_ | |   \          |
+|        \    _||_|   /          |
+|                                |
+|   T:09:58 ST:182m NET:982.4    |
+|--------------------------------|
+|    [UP/DN] +/-5   [OK] Save    |
++--------------------------------+
+```
+
+The banner reads `TOUCHDOWN! (RESTART)` when the motor was restarted.
 
 ---
 
@@ -671,6 +824,7 @@ Source: `menu/screens/model.rs` → `update_setup()`.
 | Telemetry: [SETUP]             |
 | Vario: [SETUP]                 |
 | SD Log:   ARMED   (sd-logging) |
+| SD Backup: [EXP/IMP] (sd-log.) |
 | Soaring:  F5J     (soaring)    |
 | Logic Sw: [L1..L8]             |
 | Reset: [OK Defaults]           |
@@ -679,8 +833,8 @@ Source: `menu/screens/model.rs` → `update_setup()`.
 +--------------------------------+
 ```
 
-The `SD Log` and `Soaring` rows only exist when the `sd-logging` and `soaring` features are
-compiled in.
+The `SD Log` and `SD Backup` rows need the `sd-logging` feature, and `Soaring` needs the
+`soaring` feature.
 
 **Name editing:** the current character gets its own inverted cursor block, and each `OK`
 moves to the next character.
@@ -749,7 +903,36 @@ the RSSI / LQ alarm levels.
 +--------------------------------+
 ```
 
-On CRSF the last two labels read `LQ Low:` and `LQ Crit:`.
+On CRSF the last two labels read `LQ Low:` and `LQ Crit:`. That is the layout without
+`advanced-telem`.
+
+**With `advanced-telem`** the screen also chooses the P5 layout and the P4 view. The slot
+rows follow the layout (4, 6, or 8 rows, named `Slot 1:` … for 6 and 8 tiles), and the
+`P4 Left` / `P4 Rght` rows only appear when `P4 View` is `FLIGHT`:
+
+```
++--------------------------------+
+|        TELEM DASH SETUP        |
+|--------------------------------|
+|>P5 Layout:             6-TILE <|
+| Slot 1:                RX BAT  |
+| Slot 2:               CAP mAh  |
+| Slot 3:               LQ/RSSI  |
+|. . . . . . . . . . . . . . . . |
+| Slot 4:                TX PWR  |
+| Slot 5:               TIMER 1  |
+| Slot 6:                   ALT  |
+| P4 View:               FLIGHT  |
+| P4 Left:              TIMER 1  |
+| P4 Rght:               RX BAT  |
+| Reset Sw:                NONE  |
+| Action:               [Reset]  |
+| LQ Low:               AUTO 45  |
+| LQ Crit:              AUTO 30  |
+|--------------------------------|
+|[OK] Edit/Cycle    [ESC] Back   |
++--------------------------------+
+```
 
 ### 5.3 Vario Setup
 
@@ -823,6 +1006,41 @@ For `STKY` and `EDGE` the `Delay:` row becomes `Max:`. `Durat:` is `Cont.` or a 
 Functions are `OFF a>x a<x |a|>x |a|<x AND OR XOR a=b a>b a<b STKY EDGE`.
 The V2 label changes with the function (`V2:`, `Min:`, `Reset:`).
 
+### 5.6 SD Model Backup (`sd-logging` feature)
+
+Source: `menu/screens/model.rs` → `update_sd_backup()`. Open it from
+**Model Setup → SD Backup: [EXP/IMP]**. Files go to `/MODELS/` on the microSD card.
+
+```
++--------------------------------+
+|        SD MODEL BACKUP         |
+|--------------------------------|
+|>Export Model -> SD            <|
+| Import Model <- SD             |
+| Export Radio -> SD             |
+| Import Radio <- SD             |
+|--------------------------------|
+|[OK] Run      [ESC] Back        |
++--------------------------------+
+```
+
+After an action the footer shows the result, for example `SAVED M01.FXM`,
+`MODEL IMPORTED OK`, `SAVED RADIO.FXR`, `RADIO RESTORED OK`, `NO .FXM IN /MODELS`, or an
+`ERR:` message. **Import Model** first lists the `.FXM` files:
+
+```
++--------------------------------+
+|        IMPORT SD -> M01        |
+|--------------------------------|
+|>M01.FXM                       <|
+| M02.FXM                        |
+| WING.FXM                       |
+|                                |
+|--------------------------------|
+|[OK] Import   [ESC] Back        |
++--------------------------------+
+```
+
 ---
 
 ## 6. Protocol and Receiver Setup
@@ -844,13 +1062,15 @@ Source: `menu/screens/setup.rs` → `update_rx_setup()`. Open it from
 | Servo Hz:                50Hz  |
 | RX Out:                   PWM  |
 | Serial:                 i-BUS  |
+| Failsafe:              Hold >  |
 | Range Test:               OFF  |
 |--------------------------------|
 |[OK] Start Bind   [ESC] Exit    |
 +--------------------------------+
 ```
 
-Power levels are `100mW (HI)`, `10mW (MID)`, `1mW (LOW)`, and `100uW (TST)`. When no receiver
+Power levels are `100mW (HI)`, `10mW (MID)`, `1mW (LOW)`, and `100uW (TST)`. `Failsafe`
+shows `Hold >` or `Custom >` and opens [Failsafe Setup](#610-failsafe-setup). When no receiver
 is bound, the bind row reads `[Bind: 1-Way A3]`.
 
 ### 6.2 CRSF / ExpressLRS
@@ -861,11 +1081,12 @@ is bound, the bind row reads `[Bind: 1-Way A3]`.
 |--------------------------------|
 | Proto:                   CRSF  |
 | Module:        External (Bay)  |
-| Baud:             420k (ELRS)  |
+| Baud:             400k (ELRS)  |
 |>Duplex:             Half (1W) <|
 |. . . . . . . . . . . . . . . . |
 | Arm Mode:           CH5 (Std)  |
 | RX Num:                    00  |
+| Failsafe:           RX / FC >  |
 | [Configure Module]             |
 |--------------------------------|
 |[OK] Toggle Mode  [ESC] Exit    |
@@ -873,7 +1094,9 @@ is bound, the bind row reads `[Bind: 1-Way A3]`.
 ```
 
 Radios without an external bay have no `Module:` row.
-Baud rates are `115.2k (Low)`, `416.6k (TBS)`, `420k (ELRS)`, `921.6k (Fast)`, and `1.875M (Max)`.
+Baud rates are `115.2k (Low)`, `400k (ELRS)`, `420k (CRSF)`, `921.6k (Fast)`,
+`1.87M (1kHz)`, `2.25M`, `3.75M`, and `5.25M (Max)`. The highest rates depend on the radio:
+up to 2.25M on STM32F0, 3.75M on an STM32F4 external 1-wire bay, and 5.25M otherwise.
 
 ### 6.3 MPM 4-in-1 / CC2500
 
@@ -884,7 +1107,7 @@ Baud rates are `115.2k (Low)`, `416.6k (TBS)`, `420k (ELRS)`, `921.6k (Fast)`, a
 | Proto:             MPM 4-in-1  |
 | Module:        External (Bay)  |
 | Status:                    OK  |
-|>Mode:                   FrSky <|
+|>Mode:                  FrSkyX <|
 |. . . . . . . . . . . . . . . . |
 | Sub:                      D16  |
 | Ch. Mode:        CH_16 (1-16)  |
@@ -895,17 +1118,21 @@ Baud rates are `115.2k (Low)`, `416.6k (TBS)`, `420k (ELRS)`, `921.6k (Fast)`, a
 | AutoBind:                 OFF  |
 | Low Pwr:                  OFF  |
 | Range Check:              OFF  |
-| Failsafe:                Hold  |
-| FS Thr:                1000us  |
+| Failsafe:              Hold >  |
 | DSM Tools:         [Fwd Prog]  |
+| [FrSky Gyro Suite]             |
 |--------------------------------|
 |[OK] Edit         [ESC] Exit    |
 +--------------------------------+
 ```
 
 Some rows depend on the selected mode: `Sub:` appears only for modes with sub-protocols,
-`Ch. Mode:` and `Bind Opt:` only for modes with a D16 option, `FS Thr:` only when failsafe is
-supported, and `DSM Tools:` only for DSM over MPM (`dsm-fwd-prog` feature).
+`Ch. Mode:` and `Bind Opt:` only for modes with a D16 option, `DSM Tools:` only for DSM over
+MPM (`dsm-fwd-prog` feature), and the receiver tool rows only for supported modes
+(`rx-config` features): `FrSkyA` offers `[ACCESS RX Opts]` and `[FrSky Gyro Suite]`,
+`FrSkyX` / `FrSkyX2` offer `[FrSky Gyro Suite]`, and `HoTT` offers `[HoTT RX Menu]`.
+`Failsafe` shows `Hold >`, `Custom >`, `NoPulse >`, or `RX >` and opens
+[Failsafe Setup](#610-failsafe-setup).
 
 ### 6.4 Spektrum DSM
 
@@ -921,6 +1148,7 @@ supported, and `DSM Tools:` only for DSM over MPM (`dsm-fwd-prog` feature).
 | RX Num:                    00  |
 | [Bind DSM Receiver]            |
 | Power:                 NORMAL  |
+| Failsafe:           RX/Bind >  |
 | [Forward Prog]                 |
 |--------------------------------|
 |[OK] Cycle Mode   [ESC] Exit    |
@@ -1048,6 +1276,333 @@ and links show `>`:
 
 Text-generator pages (receiver-drawn info screens) show 5 lines of 4x6 text with the
 footer `[UP/DN/OK] Nav  [ESC] Exit`.
+
+### 6.8 FrSky ISRM PXX2 (`rf-pxx2` feature)
+
+Source: `menu/screens/setup.rs` → `update_rx_setup()`. Internal FrSky ISRM modules on
+supported STM32F4 radios.
+
+```
++--------------------------------+
+|         PROTOCOL SETUP         |
+|--------------------------------|
+| Proto:              ISRM PXX2  |
+| Module:              Internal  |
+|>ISRM:                ISRM-PRO <|
+| Mode:             ACCESS 2.4G  |
+|. . . . . . . . . . . . . . . . |
+| Reg ID:               FRSKY01  |
+| [Reg / Bind]                   |
+| RX Num:                    00  |
+| Range Chk:                OFF  |
+| Failsafe:              Hold >  |
+| [ISRM / RX Tools]              |
+|--------------------------------|
+|[OK] Poll ISRM    [ESC] Exit    |
++--------------------------------+
+```
+
+* `Module:` only appears on radios with an external bay.
+* `ISRM:` shows the detected module (`ISRM`, `ISRM-PRO`, `ISRM-S`, `R9M`, `XJT`, ...) or
+  `WAIT/POLL`.
+* Modes are `ACCESS 2.4G`, `ACCST D16`, `ACCST LR12`, and `ACCST D8`. ACCESS shows `Reg ID:`
+  and `[Reg / Bind]`. ACCST modes show `Bind Opt:` and `[Bind ACCST]` instead.
+
+### 6.9 ISRM / RX Tools and ACCESS Screens (`rf-pxx2` feature)
+
+Source: `menu/screens/pxx2.rs`. Open it from **[ISRM / RX Tools]**.
+
+```
++--------------------------------+
+|        ISRM / RX TOOLS         |
+|--------------------------------|
+|>Mod:                 ISRM-PRO <|
+| Region:                   FCC  |
+| RX Slot:                  RX1  |
+| [Register RX]               >  |
+|. . . . . . . . . . . . . . . . |
+| [Bind ACCESS]               >  |
+| [RX Settings]               >  |
+| TX Ant:                   INT  |
+| [Reset RX Slot]                |
+|--------------------------------|
+|[OK] Select  [ESC] Back         |
++--------------------------------+
+```
+
+Regions are `FCC`, `EU/LBT`, and `FLEX`. `RX Slot` cycles `RX1` to `RX3`, and `TX Ant`
+shows `INT`, `EXT`, or `READ`.
+
+**ACCESS Register** walks through receiver registration:
+
+```
++--------------------------------+
+|        ACCESS REGISTER         |
+|--------------------------------|
+| REG ID:  FRSKY01               |
+|                                |
+| HOLD RX BUTTON & POWER ON      |
+|                                |
+| WAITING FOR RECEIVER...        |
+|--------------------------------|
+|[ESC] Cancel                    |
++--------------------------------+
+```
+
+When a receiver answers, the screen shows `FOUND RX:` with its name and
+`PRESS [OK] TO REGISTER` (`[OK] Register  [ESC] Back`), then `REGISTERING RECEIVER...`, and
+finally `REGISTER OK!` (`[OK/ESC] Done`).
+
+**ACCESS Bind** scans for registered receivers and lists the candidates:
+
+```
++--------------------------------+
+|          ACCESS BIND           |
+|--------------------------------|
+| TARGET SLOT:    RX1            |
+|                                |
+| POWER ON REGISTERED RX         |
+|                                |
+| SCANNING CANDIDATES...         |
+|--------------------------------|
+|[ESC] Cancel                    |
++--------------------------------+
+```
+
+Once receivers are found they are listed as rows (`[OK] Bind RX  [ESC] Back`), followed by
+`BINDING RECEIVER...` and `BIND OK!`.
+
+**ACCESS RX Settings** reads the receiver options and its output pin mapping:
+
+```
++--------------------------------+
+|       ACCESS RX SETTINGS       |
+|--------------------------------|
+|>Telemetry:                 ON <|
+| PWM Rate:                20ms  |
+| F.Port:                   OFF  |
+| F.Port2:                  OFF  |
+|. . . . . . . . . . . . . . . . |
+| 25mW Tlm:                 OFF  |
+| SBUS-24:                  OFF  |
+| Pin 1:                    CH1  |
+| Pin 2:                    CH2  |
+| Pin 3:                    CH3  |
+| Pin 4:                    CH4  |
+| Pin 5:                    CH5  |
+| Pin 6:                 S.Port  |
+| [Write RX Settings]            |
+|--------------------------------|
+|[OK] Edit/Save [ESC] Back       |
++--------------------------------+
+```
+
+The number of `Pin` rows follows the receiver. Pins map to `CH1`…`CH16` (`CH24` with
+SBUS-24), `S.Port`, `SBUS Out`, `FBUS`, or `SBUS In`. While reading, the screen shows
+`READING RX SETTINGS...`.
+
+### 6.10 Failsafe Setup
+
+Source: `menu/screens/setup.rs` → `update_failsafe_setup()`. Open it from the `Failsafe` row
+of Protocol Setup. AFHDS 2A, MPM / CC2500 and ISRM use the channel editor. In `Custom`
+mode it lists every channel (14 on AFHDS 2A, 16 on MPM / CC2500 / ISRM):
+
+```
++--------------------------------+
+|         FAILSAFE SETUP         |
+|--------------------------------|
+| Mode:                  Custom  |
+| [Set Current Chs]              |
+| [Reset All Hold]               |
+|>CH1:                   1500us <|
+|. . . . . . . . . . . . . . . . |
+| CH2:                     HOLD  |
+| CH3:                   1000us  |
+| CH4:                     HOLD  |
+| CH5:                     HOLD  |
+| CH6:                     HOLD  |
+| CH7:                     HOLD  |
+| CH8:                     HOLD  |
+| CH9:                     HOLD  |
+| CH10:                    HOLD  |
+| CH11:                    HOLD  |
+| CH12:                    HOLD  |
+| CH13:                    HOLD  |
+| CH14:                    HOLD  |
+| CH15:                  NO PLS  |
+| CH16:                  NO PLS  |
+|--------------------------------|
+|[OK] Edit Channel [ESC] Back    |
++--------------------------------+
+```
+
+* `[Set Current Chs]` latches the current stick and switch positions into every channel.
+* Channel values are `HOLD`, `NO PLS` (MPM / ISRM only), or `850..2150us`.
+* CH15 and CH16 only exist on MPM / CC2500 / ISRM.
+
+In the other modes only the `Mode` row is shown, with a two-line explanation:
+
+```
++--------------------------------+
+|         FAILSAFE SETUP         |
+|--------------------------------|
+|>Mode:                    Hold <|
+|                                |
+| All 16ch hold last val.        |
+|                                |
+| Cycle Mode for Custom.         |
+|--------------------------------|
+|[OK] Cycle Mode   [ESC] Back    |
++--------------------------------+
+```
+
+Modes are `Hold`, `Custom`, `No Pulses`, and `Receiver` (MPM / ISRM), or `Hold` and
+`Custom` (AFHDS 2A, where the hint reads `PWM:NoPls  iBUS:Hold` / `Use Custom for INAV/FC`).
+
+CRSF and DSM set failsafe on the receiver instead, so they open a short guide:
+
+```
++--------------------------------+
+|         CRSF FAILSAFE          |
+|--------------------------------|
+| CRSF/ELRS sets failsafe        |
+| in FC or ELRS RX menu.         |
+|                                |
+|>[Configure Module]          > <|
+|--------------------------------|
+|[OK] ELRS Config  [ESC] Back    |
++--------------------------------+
+```
+
+```
++--------------------------------+
+|          DSM FAILSAFE          |
+|--------------------------------|
+| DSM latches sticks at          |
+| Bind (SmartSafe/Preset).       |
+|>[Start Bind]                  <|
+| [Forward Prog]              >  |
+|--------------------------------|
+|[OK] Select       [ESC] Back    |
++--------------------------------+
+```
+
+MPM sub-protocols without over-the-air failsafe show `OTA failsafe is not supported for
+this sub-protocol. Set on RX/Bind.` with `[ESC] Back`.
+
+### 6.11 Receiver Config Tools (`rx-config` features)
+
+Source: `menu/screens/rx_config.rs` and `rx_config/`. Open them from the tool rows of the MPM
+(or ISRM) Protocol Setup. All tools share four view types.
+
+**Status view** (connecting, reading, or timed out):
+
+```
++--------------------------------+
+|        FRSKY GYRO SUITE        |
+|--------------------------------|
+|                                |
+| Detecting Gyro RX...           |
+|                                |
+| Probing SRx+ / S6R / S8R       |
+|--------------------------------|
+|Please wait... [ESC] Back       |
++--------------------------------+
+```
+
+On a timeout the headline becomes, for example, `No Gyro RX Found`, `No RX Response`, or
+`Waiting for HoTT RX...`, and the footer reads `[OK] Retry   [ESC] Back`.
+
+**Parameter list.** `-- SECTION --` rows are headings and can't be selected. This is the
+FrSky Gyro Suite for an S6R / S8R:
+
+```
++--------------------------------+
+|        FRSKY S6R / S8R         |
+|--------------------------------|
+| RX Family:          S6R / S8R  |
+|>[6-Axis Calib]              > <|
+| Gyro Enable:               ON  |
+| Wing Type:             Normal  |
+|. . . . . . . . . . . . . . . . |
+| Mounting:               Horiz  |
+| Stab Mode:               Full  |
+| CH5 (AIL2):              Stab  |
+| CH6 (ELE2):              Stab  |
+| -- DIRECTIONS --               |
+| Dir AIL:               Normal  |
+| Dir ELE:               Normal  |
+| Dir RUD:               Normal  |
+| Dir AIL2:              Normal  |
+| Dir ELE2:              Normal  |
+| -- MAIN GAINS --               |
+| Gain AIL:                 50%  |
+| Gain ELE:                 50%  |
+| Gain RUD:                 50%  |
+| -- AUTO LEVEL --               |
+| Lvl AIL:                  50%  |
+| Lvl ELE:                  50%  |
+| Ofs AIL:                    0  |
+| Ofs ELE:                    0  |
+| -- HOVER & KNIFE --            |
+| Hvr ELE:                  50%  |
+| Hvr RUD:                  50%  |
+| Knf AIL:                  50%  |
+| Knf RUD:                  50%  |
+|--------------------------------|
+|[OK] Select  [ESC] Back         |
++--------------------------------+
+```
+
+SRx / Archer+ receivers use a similar list with `CH1 (AIL1):`, `CH2 (ELE1):`,
+`CH4 (RUD):` mapping rows. The title shows the detected receiver (for example
+`ARCHER+ SR8+`). **ACCESS RX Options** uses the same list view, titled with the receiver
+name: `Telemetry:`, `PWM Rate:`, `Telem 25mW:`, `Telem Port: S.Port/F.Port/F.Port2`,
+`S.Bus 24:`, `PWM CH5/6:`, one row per output pin, `[Write to RX]`, and `[Re-Read RX]`.
+Rows only appear when the receiver supports them.
+
+**6-axis calibration wizard** (Gyro Suite → `[6-Axis Calib]`). The wizard draws a small
+orientation sketch and, on S6R / S8R, live X/Y/Z readings that show `OK` when aligned:
+
+```
++--------------------------------+
+|        FRSKY S6R / S8R         |
+|--------------------------------|
+|1/6: FLAT (LABEL UP)            |
+|+------+   X:   +2%   OK        |
+|| ==== |   Y:   -1%   OK        |
+||  ||  |   Z: +100%   OK        |
+|+------+                        |
+|--------------------------------|
+|[OK] Capture  [ESC] Back        |
++--------------------------------+
+```
+
+The six poses are `FLAT (LABEL UP)`, `INVERT (LBL DOWN)`, `LEFT WING DOWN`,
+`RIGHT WING DOWN`, `NOSE UP (VERT)`, and `NOSE DOWN (VERT)`. It ends with
+`CALIBRATION OK!` / `All 6 orientations saved`.
+
+**Text grid** (Graupner HoTT). The receiver draws its own 21 x 8 text screen, with an
+inverted title bar in place of the normal header:
+
+```
++--------------------------------+
+|#HOTT: RX#######################|
+| RX SERVO      <                |
+| Reverse       : OFF            |
+| Center        :  0%            |
+| Trim          :  0%            |
+| Limit-        :150%            |
+| Limit+        :150%            |
+| Period        : 20ms           |
+|--------------------------------|
+|[OK] Set [PG] Nav [ESC] Mode    |
++--------------------------------+
+```
+
+The grid content comes from the receiver or sensor (`RX`, `Vario`, `GPS`, `ESC`, `GAM`,
+`EAM`). `ESC` switches key mode to page and sensor selection, where the footer reads
+`[UP/DN] <Pg/Pg> [OK] Sens [ESC] Exit`.
 
 ---
 
@@ -1351,9 +1906,11 @@ list. The FS-i6X rows are shown here.
 |--------------------------------|
 |>Thr Trim:                IDLE <|
 | Beeper:               ENABLED  |
-| Beep Vol:                   5  |
-| Tones:                   RICH  |
+| Beep Vol:                 50%  |
+| Vario Vol:                50%  |
 |. . . . . . . . . . . . . . . . |
+| Vol Pot:                  OFF  |
+| Tones:                   RICH  |
 | BL Timer:              30 SEC  |
 | BL Level:                   8  |
 | Contrast:                  20  |
@@ -1364,6 +1921,7 @@ list. The FS-i6X rows are shown here.
 | Stick Mode:            MODE 2  |
 | Gimbals:                  POT  |
 | Units:                 METRIC  |
+| Start Pg:          P1 GIMBALS  |
 | Input Modes                 >  |
 |--------------------------------|
 |[OK] Toggle/Cycle   [ESC] Back  |
@@ -1373,10 +1931,13 @@ list. The FS-i6X rows are shown here.
 Value options: `Thr Trim` (`OFF (Lock)` / `IDLE` / `LINEAR`), `Tones` (`SIMPLE` / `RICH`),
 `BL Timer` (`15/30/60 SEC` / `ALWAYS ON`), `USB Mode` (`OFF` / `JOYSTICK` / `SERIAL` /
 `COMPOSITE`), `Stick Mode` (`MODE 1` to `MODE 4`), `Gimbals` (`POT` / `HALL`), and `Units`
-(`METRIC` / `IMPERIAL`). `USB Passthru` only appears with the `usb-passthrough` feature.
+(`METRIC` / `IMPERIAL`). `Vario Vol` is `OFF` or `10%`–`100%`. `Vol Pot` assigns any
+configured pot as a live master volume (`OFF` or the pot's name, such as `VRA (PA6)`).
+`Start Pg` cycles `P1 GIMBALS` → `P2 CH1-10` → `P3 CH11-18` → `P4 FLIGHT` → `P5 TELEM`.
+`USB Passthru` only appears with the `usb-passthrough` feature.
 
 Rows that appear on other boards: `Voice Vol`, `Voice Intv`, `Voice Lang` (voice audio),
-`Flash Multi >` (F4 + SD), `Rear L (SWE)` and `Rear R (SWF)` (rear buttons),
+`USB Storage >` (F4 + `usb-msc`), `Flash Multi >` (F4 + SD), `Rear L (SWE)` and `Rear R (SWF)` (rear buttons),
 `Touch Scr` (i6S), and `Switch Beep`.
 
 ### 9.2 Hardware Ext (FS-i6X hardware mods)
@@ -1534,6 +2095,62 @@ SD scan errors replace the list with two hint lines and `[OK] Retry   [ESC] Back
 example `No .bin in /FIRMWARE` / `Copy MPM .bin to SD`, or `SD card not ready` /
 `Check SD & retry`.
 
+### 9.6 USB Storage (STM32F4, `usb-msc` feature)
+
+Source: `menu/screens/setup.rs` → `update_usb_storage()`. It mounts the microSD card as a
+USB drive. RF, audio, and SD logging pause while it is mounted.
+
+```
++--------------------------------+
+|        USB STORAGE (SD)        |
+|--------------------------------|
+| Mount microSD over USB         |
+|                                |
+| RF, audio & SD log paused      |
+|                                |
+| EEPROM gap write-protected     |
+|--------------------------------|
+|[OK] Mount    [ESC] Back        |
++--------------------------------+
+```
+
+While mounted:
+
+```
++--------------------------------+
+|        USB STORAGE (SD)        |
+|--------------------------------|
+| STAT:  MOUNTED                 |
+|                                |
+| SIZE:  15193  MB               |
+|                                |
+| RD: 48211          WR: 1024    |
+|--------------------------------|
+|[ESC] Unmount & Exit            |
++--------------------------------+
+```
+
+Status values are `WAIT USB`, `MOUNTED`, and `EJECTED`. If mounting fails, the first line
+shows the error in the large font.
+
+### 9.7 USB Connected Popup (STM32F4, `usb-msc` feature)
+
+Source: `menu/screens/setup.rs` → `update_usb_select()`. It appears when a USB cable is
+plugged in (VBUS detected) and picks the USB mode for this connection.
+
+```
++--------------------------------+
+|         USB CONNECTED          |
+|--------------------------------|
+|>USB Storage (SD)              <|
+| USB Joystick (HID)             |
+| USB Serial (VCP)               |
+| USB Composite                  |
+|--------------------------------|
+|[OK] Select   [ESC] Cancel      |
++--------------------------------+
+```
+
 ---
 
 ## 10. Monitor, Diagnostics, and System Info
@@ -1662,7 +2279,7 @@ Failure states: `STATUS: READ ERR (FAIL)`, `STATUS: WRITE ERR (FAIL)`, and
 |--------------------------------|
 |TARGET: EXT    AUX              |
 |BUS: AUX UART 1W HD             |
-|FRAME: 420k     8N1  NRM        |
+|FRAME: 400k     8N1  NRM        |
 |RXB: 1834     TXE: 0000         |
 |                                |
 |--------------------------------|
