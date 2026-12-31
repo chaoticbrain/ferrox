@@ -56,6 +56,8 @@ pub enum MenuState {
     FailsafeSetup,
     CrsfSetup,
     DsmSetup,
+    #[cfg(feature = "dsm-vtx")]
+    DsmVtx,
     #[cfg(feature = "rf-pxx2")]
     Pxx2Setup,
     #[cfg(any(
@@ -618,6 +620,10 @@ impl MenuController {
                 {
                     self.state = MenuState::RxSetup;
                 }
+            }
+            #[cfg(feature = "dsm-vtx")]
+            MenuState::DsmVtx => {
+                screens::dsm_vtx::update(self, lcd, &nav_keys, buzzer);
             }
             #[cfg(feature = "rf-pxx2")]
             MenuState::Pxx2Setup => {

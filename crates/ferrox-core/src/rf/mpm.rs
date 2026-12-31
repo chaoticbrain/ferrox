@@ -698,6 +698,18 @@ pub fn update_link(
                 &mut base,
             );
             frame[..len].copy_from_slice(&base[..len]);
+            // Spektrum VTX: hand a pending SEND to the one-shot trailer below.
+            #[cfg(feature = "dsm-vtx")]
+            if spec.wire_id == MPM_PROTO_DSM
+                && len == 27
+                && !binding
+                && can_send_ext_trailer()
+                && is_ext_oneshot_idle()
+            {
+                if let Some(trailer) = crate::dsm::vtx::take_pending(now_ms) {
+                    queue_ext_oneshot(&trailer);
+                }
+            }
             if len == 27 {
                 let mut ext = [0u8; 8];
                 let ext_len = pop_ext_trailer_if_ready(binding, &mut ext);
@@ -1110,6 +1122,14 @@ pub fn process_mpm_packet(pkt_type: u8, payload: &[u8], now_ms: u32, telem: &mut
                     telem.rx_batt_mv = volts_raw.saturating_mul(10);
                     telem.last_rx_batt_ms = now_ms;
                 }
+                telem.packets_received = telem.packets_received.wrapping_add(1);
+            }
+            #[cfg(feature = "dsm-vtx")]
+            if frame[0] == crate::dsm::vtx::TELEM_ID_VTX {
+                let mut telem_buf = [0u8; 16];
+                telem_buf.copy_from_slice(frame);
+                crate::dsm::vtx::on_telemetry(&telem_buf, now_ms);
+                telem.connected = true;
                 telem.packets_received = telem.packets_received.wrapping_add(1);
             }
             #[cfg(feature = "dsm-fwd-prog")]
@@ -1787,6 +1807,67 @@ mod tests {
         }
         assert!(telem.connected);
         assert_eq!(telem.packets_received, 1);
+    }
+
+    #[cfg(feature = "dsm-vtx")]
+    #[test]
+    fn test_mpm_dsm_vtx_trailer_and_status() {
+        use crate::dsm::vtx;
+        set_enabled(false);
+        set_enabled(true);
+        clear_ext_outbox();
+        crate::uart::mock::clear();
+        vtx::reset();
+
+        let chs = [1500u16; NUM_CHANNELS];
+        let fs_chs = [crate::storage::FAILSAFE_CH_HOLD; crate::storage::NUM_FAILSAFE_CHANNELS];
+        let dsmx = MpmProtocol::from_u8(8).spec();
+        assert_eq!(dsmx.wire_id, MPM_PROTO_DSM);
+
+        let s = vtx::VtxSettings {
+            band: 0,
+            channel: 7,
+            power_idx: 4,
+            pit: true,
+        };
+        vtx::request_send(&s);
+        update_link(
+            100_000,
+            &chs,
+            dsmx,
+            0,
+            0,
+            0,
+            false,
+            false,
+            0,
+            crate::storage::FAILSAFE_MODE_HOLD,
+            &fs_chs,
+        );
+        let tx = crate::uart::mock::take_tx();
+        assert_eq!(tx[0].len(), 27 + 7);
+        assert_eq!(&tx[0][27..], &[0x70, b'V', 0xE0, 0x07, 0xE0, 0x16, 0x00]);
+        assert!(!vtx::is_pending());
+
+        // VTX report: RSSI + 16-byte frame (17-byte payload)
+        let mut telem = MpmTelemetry::new();
+        let mut state = RxParseState::Idle;
+        let mut buf = [0u8; 40];
+        let mut pkt = [0u8; 21];
+        pkt[..5].copy_from_slice(&[b'M', b'P', 0x04, 17, 0x40]);
+        pkt[5] = vtx::TELEM_ID_VTX;
+        pkt[7] = 2; // E band
+        pkt[8] = 6; // channel 7
+        pkt[9] = 1; // pit
+        pkt[10] = 2; // 1-25 mW
+        for &b in &pkt {
+            feed_telemetry_byte(b, 3000, &mut telem, &mut state, &mut buf);
+        }
+        let st = vtx::status(3000).expect("VTX status");
+        assert_eq!((st.band, st.channel, st.pit, st.power), (2, 6, true, 2));
+
+        vtx::reset();
+        set_enabled(false);
     }
 
     #[test]

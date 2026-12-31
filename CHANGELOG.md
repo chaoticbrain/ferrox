@@ -5,6 +5,14 @@ All notable changes to the `ferrox` project (unifying `flysky-i6s-rs` and `flysk
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Spektrum VTX Control over MPM DSM (`dsm-vtx`)**: New `[VTX Setup]` screen under `Protocol Setup` for Spektrum DSM (MPM bus) and MPM `DSMX`/`DSM2` models. It sets VTX band, channel, power and Race/Pit mode, like Spektrum radios and the `DSM VTX` EdgeTX Lua script. Send passes the two `0xE0xx` VTX words to the MULTI-Module as a 7-byte trailer (`0x70 'V' ...`) on one 27-byte frame, and the module repeats them 4 times, 264 ms apart. VTX telemetry (device `0x0D`) shows the VTX's current settings. Needs MULTI firmware with `DSM_VTX`. Enabled in `full-f4`.
+
+### Fixed
+- **MPM DSM Telemetry Offset**: MULTI sends DSM telemetry as RSSI + 16-byte frame (17 bytes). Ferrox read it from offset 0, so every Spektrum sensor frame was shifted by one byte and the sensor ID never matched. It now reads from offset 1 on both the Spektrum DSM and the MPM paths.
+
 ## [1.0.0] - 2026-12-25
 
 First stable production release of Ferrox across STM32F072 / APM32F072 (FlySky FS-i6X, FS-i6S, Turnigy i6S, Turnigy Evolution) and STM32F407 / STM32F405 (RadioMaster, Jumper, FrSky, RadioLink) transmitters. Consolidates all work from `v1.0.0-rc1` through `v1.0.0-rc16` plus final pre-release fixes below.

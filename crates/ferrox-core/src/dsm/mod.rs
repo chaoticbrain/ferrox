@@ -4,6 +4,9 @@
 use crate::board::DsmSubProtocol;
 use crate::mixer::NUM_CHANNELS;
 
+#[cfg(feature = "dsm-vtx")]
+pub mod vtx;
+
 /// MULTI-Module protocol ID for DSM (`6`).
 pub const MULTI_PROTO_DSM: u8 = 6;
 /// Bit 7 of `ModelConfig::dsm_sub_proto` selects Native `125,000 baud 8N1` DSM serial TX modules
@@ -562,6 +565,19 @@ pub fn update_link(
                 &mut frame,
             );
 
+            // Spektrum VTX: the 7-byte trailer rides on this frame, in the same
+            // burst (the module only takes it as one 27 + 7 byte frame).
+            #[cfg(feature = "dsm-vtx")]
+            if !binding {
+                if let Some(trailer) = vtx::take_pending(now_ms) {
+                    let mut ext = [0u8; 27 + 7];
+                    ext[..27].copy_from_slice(&frame);
+                    ext[27..].copy_from_slice(&trailer);
+                    crate::uart::write_bytes(&ext);
+                    return;
+                }
+            }
+
             #[cfg(feature = "dsm-fwd-prog")]
             {
                 let engine = get_config_engine();
@@ -631,6 +647,11 @@ pub fn poll_telemetry(now_ms: u32) {
                         let mut telem_buf = [0u8; 16];
                         telem_buf.copy_from_slice(&payload[off..off + 16]);
                         if decode_spektrum_sensor(&telem_buf, &mut DSM_TELEMETRY) {
+                            LAST_DSM_TELEM_MS = now_ms;
+                        }
+                        #[cfg(feature = "dsm-vtx")]
+                        if vtx::on_telemetry(&telem_buf, now_ms) {
+                            DSM_TELEMETRY.connected = true;
                             LAST_DSM_TELEM_MS = now_ms;
                         }
                         #[cfg(feature = "dsm-fwd-prog")]
@@ -1251,6 +1272,77 @@ mod tests {
         let t = get_telemetry();
         assert!(t.connected);
         assert_eq!(t.alt_dm, 1234);
+        set_enabled(false);
+    }
+
+    #[cfg(feature = "dsm-vtx")]
+    #[test]
+    fn test_dsm_vtx_trailer_rides_on_one_frame() {
+        set_enabled(false);
+        set_enabled(true);
+        set_bind_mode(false);
+        crate::uart::mock::clear();
+        vtx::reset();
+
+        let s = vtx::VtxSettings {
+            band: 1,
+            channel: 3,
+            power_idx: 2,
+            pit: false,
+        };
+        vtx::request_send(&s);
+        let chs = [1500u16; NUM_CHANNELS];
+        update_link(50_000, &chs, DsmSubProtocol::Dsmx22, 0, false, false);
+
+        // One write: the 27-byte frame and the 7-byte trailer together
+        let tx = crate::uart::mock::take_tx();
+        assert_eq!(tx.len(), 1);
+        assert_eq!(tx[0].len(), 27 + 7);
+        assert_eq!(tx[0][0], 0x55);
+        assert_eq!(&tx[0][27..], &[0x70, b'V', 0xE0, 0x23, 0xE0, 0x04, 0x00]);
+        assert!(!vtx::is_pending());
+        assert_eq!(vtx::last_sent_ms(), 50_000);
+
+        // The module repeats it; the radio sends it once
+        update_link(50_022, &chs, DsmSubProtocol::Dsmx22, 0, false, false);
+        let tx = crate::uart::mock::take_tx();
+        assert_eq!(tx.len(), 1);
+        assert_eq!(tx[0].len(), 27);
+
+        // A native 125k module can't carry it: the SEND waits, nothing is appended
+        vtx::request_send(&s);
+        update_link(50_044, &chs, DsmSubProtocol::Dsmx22, 0, false, true);
+        let tx = crate::uart::mock::take_tx();
+        assert_eq!(tx[0].len(), 14);
+        assert!(vtx::is_pending());
+
+        vtx::reset();
+        set_enabled(false);
+    }
+
+    #[cfg(feature = "dsm-vtx")]
+    #[test]
+    fn test_dsm_vtx_status_from_mpm_telemetry() {
+        set_enabled(false);
+        set_enabled(true);
+        crate::uart::mock::clear();
+        vtx::reset();
+
+        let mut frame = [0u8; 16];
+        frame[0] = vtx::TELEM_ID_VTX;
+        frame[2] = 4; // A band
+        frame[3] = 0; // channel 1
+        frame[4] = 0; // race
+        frame[5] = 3; // 26-99 mW
+        crate::uart::mock::push_rx_bytes(&mpm_dsm_telem_packet(&frame));
+        poll_telemetry(7_000);
+
+        let st = vtx::status(7_000).expect("VTX status");
+        assert_eq!((st.band, st.channel, st.power, st.pit), (4, 0, 3, false));
+        assert_eq!(st.freq_mhz(), Some(5865));
+        assert!(get_telemetry().connected);
+
+        vtx::reset();
         set_enabled(false);
     }
 }

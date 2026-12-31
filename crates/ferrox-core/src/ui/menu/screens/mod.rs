@@ -5,6 +5,8 @@ pub mod crsf;
 pub mod diag;
 #[cfg(feature = "dsm-fwd-prog")]
 pub mod dsm;
+#[cfg(feature = "dsm-vtx")]
+pub mod dsm_vtx;
 pub mod main_menu;
 pub mod mixer;
 pub mod model;

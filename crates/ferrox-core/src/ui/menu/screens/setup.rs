@@ -1334,6 +1334,12 @@ pub fn update_rx_setup(
         );
     #[cfg(not(feature = "dsm-fwd-prog"))]
     let has_mpm_dsm_tools = false;
+    #[cfg(feature = "dsm-vtx")]
+    let has_mpm_dsm_vtx = current_proto == RfProtocol::Mpm
+        && matches!(
+            active_mpm_spec,
+            Some(spec) if spec.wire_id == crate::rf::mpm::MPM_PROTO_DSM
+        );
     #[cfg(any(
         feature = "rx-cfg-access",
         feature = "rx-cfg-frsky-gyro",
@@ -1361,6 +1367,8 @@ pub fn update_rx_setup(
         Failsafe,
         #[cfg(feature = "dsm-fwd-prog")]
         DsmTools,
+        #[cfg(feature = "dsm-vtx")]
+        DsmVtx,
         #[cfg(any(
             feature = "rx-cfg-access",
             feature = "rx-cfg-frsky-gyro",
@@ -1369,7 +1377,7 @@ pub fn update_rx_setup(
         RxTool(u8),
     }
 
-    let mut mpm_rows = [MpmRow::Proto; 17];
+    let mut mpm_rows = [MpmRow::Proto; 18];
     let mut mpm_row_count = 0usize;
     {
         let mut push = |r: MpmRow| {
@@ -1397,6 +1405,10 @@ pub fn update_rx_setup(
         #[cfg(feature = "dsm-fwd-prog")]
         if has_mpm_dsm_tools {
             push(MpmRow::DsmTools);
+        }
+        #[cfg(feature = "dsm-vtx")]
+        if has_mpm_dsm_vtx {
+            push(MpmRow::DsmVtx);
         }
         #[cfg(any(
             feature = "rx-cfg-access",
@@ -1477,6 +1489,18 @@ pub fn update_rx_setup(
     // hardware UART inversion on modded FS-i6X/FS-i6S bays as well as physical bay
     // routing on STM32F4 targets).
     const DSM_MOD_OFF: usize = 1;
+    // Spektrum VTX row: after Forward Prog, MULTI-Module bus only (a native 125k
+    // DSM module has no way to carry the VTX words).
+    #[cfg(feature = "dsm-vtx")]
+    const DSM_VTX_ROW: usize = 7 + DSM_MOD_OFF + cfg!(feature = "dsm-fwd-prog") as usize;
+    #[cfg(feature = "dsm-vtx")]
+    let dsm_vtx_shown = current_proto == RfProtocol::Dsm
+        && !crate::dsm::is_native_serial(storage.active_model.dsm_sub_proto);
+    #[cfg(feature = "dsm-vtx")]
+    let dsm_vtx_extra = usize::from(dsm_vtx_shown);
+    #[cfg(not(feature = "dsm-vtx"))]
+    #[allow(unused_variables)]
+    let dsm_vtx_extra = 0usize;
     let item_count = match current_proto {
         #[cfg(any(feature = "rf-afhds2a", test))]
         RfProtocol::Afhds2a => 9,
@@ -1490,11 +1514,11 @@ pub fn update_rx_setup(
         RfProtocol::Dsm => {
             #[cfg(feature = "dsm-fwd-prog")]
             {
-                8 + DSM_MOD_OFF
+                8 + DSM_MOD_OFF + dsm_vtx_extra
             }
             #[cfg(not(feature = "dsm-fwd-prog"))]
             {
-                7 + DSM_MOD_OFF
+                7 + DSM_MOD_OFF + dsm_vtx_extra
             }
         }
         #[allow(unreachable_patterns)]
@@ -1754,6 +1778,11 @@ pub fn update_rx_setup(
                     open_failsafe_setup(ctrl, storage, buzzer);
                     return;
                 }
+                #[cfg(feature = "dsm-vtx")]
+                (RfProtocol::Dsm, idx) if dsm_vtx_shown && idx == DSM_VTX_ROW => {
+                    super::dsm_vtx::open(ctrl, buzzer);
+                    return;
+                }
                 (RfProtocol::Dsm, idx) if idx == 7 + DSM_MOD_OFF => {
                     #[cfg(feature = "dsm-fwd-prog")]
                     {
@@ -1826,6 +1855,11 @@ pub fn update_rx_setup(
                         ctrl.waiting_release = true;
                         crate::dsm::start_forward_prog();
                         buzzer.click();
+                        return;
+                    }
+                    #[cfg(feature = "dsm-vtx")]
+                    Some(MpmRow::DsmVtx) => {
+                        super::dsm_vtx::open(ctrl, buzzer);
                         return;
                     }
                     #[cfg(any(
@@ -2444,6 +2478,16 @@ pub fn update_rx_setup(
                             Some("[Fwd Prog]"),
                         );
                     }
+                    #[cfg(feature = "dsm-vtx")]
+                    MpmRow::DsmVtx => {
+                        widgets::draw_list_row_right(
+                            lcd,
+                            slot,
+                            idx == ctrl.selected_item,
+                            "[VTX Setup]",
+                            Some(">"),
+                        );
+                    }
                     #[cfg(any(
                         feature = "rx-cfg-access",
                         feature = "rx-cfg-frsky-gyro",
@@ -2481,6 +2525,8 @@ pub fn update_rx_setup(
                     ) => "[OK] Toggle       [ESC] Exit",
                     #[cfg(feature = "dsm-fwd-prog")]
                     Some(MpmRow::DsmTools) => "[OK] Open FwdProg [ESC] Exit",
+                    #[cfg(feature = "dsm-vtx")]
+                    Some(MpmRow::DsmVtx) => "[OK] Open VTX     [ESC] Exit",
                     _ => "[OK] Edit         [ESC] Exit",
                 }
             };
@@ -2522,6 +2568,17 @@ pub fn update_rx_setup(
                         idx == ctrl.selected_item,
                         "Module:",
                         Some(target_str),
+                    );
+                    continue;
+                }
+                #[cfg(feature = "dsm-vtx")]
+                if dsm_vtx_shown && idx == DSM_VTX_ROW {
+                    widgets::draw_list_row_right(
+                        lcd,
+                        slot,
+                        idx == ctrl.selected_item,
+                        "[VTX Setup]",
+                        Some(">"),
                     );
                     continue;
                 }
@@ -2618,9 +2675,7 @@ pub fn update_rx_setup(
                 "[OK] Cycle Mode   [ESC] Exit"
             } else if ctrl.selected_item == 4 + DSM_MOD_OFF {
                 "[OK] Start Bind   [ESC] Exit"
-            } else if ctrl.selected_item == 6 + DSM_MOD_OFF
-                || ctrl.selected_item == 7 + DSM_MOD_OFF
-            {
+            } else if ctrl.selected_item >= 6 + DSM_MOD_OFF {
                 "[OK] Open Config  [ESC] Exit"
             } else {
                 "[OK] Edit   [ESC] Exit"
