@@ -153,7 +153,7 @@ fn bracket<'a>(v: &str, buf: &'a mut [u8; 18]) -> &'a str {
 }
 
 /// The line under the menu: a SEND in flight, else what the VTX reports.
-fn status_text<'a>(now: u32, buf: &'a mut [u8; 32]) -> &'a str {
+fn status_text(now: u32, buf: &mut [u8; 32]) -> &str {
     let req = unsafe { SEND_REQ_MS };
     if req != 0 {
         if vtx::is_pending() {
