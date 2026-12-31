@@ -45,6 +45,7 @@ font is drawn at its normal string length, so the proportions are close but not 
 | `\|\|..` | 4 RX signal bars (`\|` active, `.` baseline dot) |
 | `[#]` | Battery glyph |
 | `^` `-` `v` | Switch position glyph (up, middle, down) |
+| `\|. . . . .\|` | Scroll fold. Rows above it are visible when the screen opens; rows below it are reached by scrolling. |
 
 **Standard screen structure (menus):**
 
@@ -60,6 +61,10 @@ font is drawn at its normal string length, so the proportions are close but not 
 |Footer hint text (4x6)          |  <- draw_footer(): y = 57
 +--------------------------------+
 ```
+
+**Tall screenshots:** when a list holds more rows than fit on the LCD (4 list rows, or 3 icon
+rows on the main menu), the screenshot is drawn taller to show every row. The scroll fold
+marks where the physical screen ends when the list first opens.
 
 **Keys:** `OK` selects, edits, or confirms. `ESC` (Cancel) goes back. `UP` / `DN` move the
 cursor or change a value. Hold `OK` on the dashboard to open the menu. Rotary-encoder radios
@@ -590,20 +595,28 @@ a scrollbar on the right, and a position counter in the footer.
 +--------------------------------+
 |         SETTINGS MENU          |
 |--------------------------------|
-|>[ic] Model Select             <#
-|                                #
+|>[ic] Model Select             <|
 | [ic] Model Setup               |
-|                                |
 | [ic] Dual Rate/Expo            |
-|                                |
+|. . . . . . . . . . . . . . . . |
+| [ic] Throttle Curve            |
+| [ic] Mixer                     |
+| [ic] MultiSwitch      (feature)|
+| [ic] Channels                  |
+| [ic] Outputs                   |
+| [ic] Radio Setup               |
+| [ic] Channel Monitor           |
+| [ic] Calibration               |
+| [ic] Diagnostics               |
+| [ic] System Info               |
 |--------------------------------|
 |[OK] Select   [ESC] Exit    1/13|
 +--------------------------------+
 ```
 
-Menu items on the FS-i6X, in order: **Model Select · Model Setup · Dual Rate/Expo ·
-Throttle Curve · Mixer · MultiSwitch** *(feature)* **· Channels · Outputs · Radio Setup ·
-Channel Monitor · Calibration · Diagnostics · System Info**
+On the LCD each item is a 14 px row with a 12 x 12 icon, and a scrollbar runs down the right
+edge. The footer counter (`1/13`) follows the cursor. Without the `multiswitch` feature
+the list has 12 items.
 
 ### 4.2 Model Select
 
@@ -618,6 +631,23 @@ Source: `menu/screens/model.rs` → `update_select()`. The list has 20 model slo
 |>M02:WING                      <|
 | M03:QUAD 5IN                   |
 | M04:MODEL 04                   |
+|. . . . . . . . . . . . . . . . |
+| M05:MODEL 05                   |
+| M06:MODEL 06                   |
+| M07:MODEL 07                   |
+| M08:MODEL 08                   |
+| M09:MODEL 09                   |
+| M10:MODEL 10                   |
+| M11:MODEL 11                   |
+| M12:MODEL 12                   |
+| M13:MODEL 13                   |
+| M14:MODEL 14                   |
+| M15:MODEL 15                   |
+| M16:MODEL 16                   |
+| M17:MODEL 17                   |
+| M18:MODEL 18                   |
+| M19:MODEL 19                   |
+| M20:MODEL 20                   |
 |--------------------------------|
 |[OK] Load     [ESC] Back        |
 +--------------------------------+
@@ -635,23 +665,22 @@ Source: `menu/screens/model.rs` → `update_setup()`.
 | Type:     AIRPLANE             |
 | Arm Sw:   NONE                 |
 | Timers: [SETUP]                |
+|. . . . . . . . . . . . . . . . |
+| Copy: [OK Duplicate]           |
+| Protocol:       AFHDS 2A       |
+| Telemetry: [SETUP]             |
+| Vario: [SETUP]                 |
+| SD Log:   ARMED   (sd-logging) |
+| Soaring:  F5J     (soaring)    |
+| Logic Sw: [L1..L8]             |
+| Reset: [OK Defaults]           |
 |--------------------------------|
 |[OK] Select    [ESC] Back       |
 +--------------------------------+
 ```
 
-Scrolling down shows the rest of the rows:
-
-```
-| Copy: [OK Duplicate]           |
-| Protocol:       AFHDS 2A       |
-| Telemetry: [SETUP]             |
-| Vario: [SETUP]                 |
-| SD Log:   ARMED                |   (feature: sd-logging)
-| Soaring:  F5J                  |   (feature: soaring)
-| Logic Sw: [L1..L8]             |
-| Reset: [OK Defaults]           |
-```
+The `SD Log` and `Soaring` rows only exist when the `sd-logging` and `soaring` features are
+compiled in.
 
 **Name editing:** the current character gets its own inverted cursor block, and each `OK`
 moves to the next character.
@@ -681,16 +710,20 @@ timer (`TIMER 1 SETUP`, `TIMER 2 SETUP`, ...).
 +--------------------------------+
 |         TIMER 1 SETUP          |
 |--------------------------------|
-|>Timer:              TIMER 1   <|
-| Target:          00:00 (UP)    |
-| Mode:                 LEVEL    |
-| Start:            THs (RUN)    |
+|>Timer:                TIMER 1 <|
+| Target:            00:00 (UP)  |
+| Mode:                   LEVEL  |
+| Start:              THs (RUN)  |
+|. . . . . . . . . . . . . . . . |
+| Stop:                    NONE  |
+| Reset:                   NONE  |
+| Beeps:                     ON  |
+| Action:               [Reset]  |
 |--------------------------------|
 |[OK] Edit/Cycle    [ESC] Back   |
 +--------------------------------+
 ```
 
-More rows: `Stop:` · `Reset:` (switch or `NONE`) · `Beeps: ON/OFF` · `Action: [Reset]`.
 Start triggers: `OFF` `THs (RUN)` `THt (LTCH)` `ALWAYS` or a switch condition.
 
 ### 5.2 Telemetry Dashboard Setup
@@ -702,17 +735,21 @@ the RSSI / LQ alarm levels.
 +--------------------------------+
 |        TELEM DASH SETUP        |
 |--------------------------------|
-|>Top-L:               RX BAT   <|
-| Top-R:              RSSI %     |
-| Btm-L:               TX BAT    |
-| Btm-R:              CURRENT    |
+|>Top-L:                 RX BAT <|
+| Top-R:                 RSSI %  |
+| Btm-L:                 TX BAT  |
+| Btm-R:                CURRENT  |
+|. . . . . . . . . . . . . . . . |
+| Reset Sw:                NONE  |
+| Action:               [Reset]  |
+| RSSI Low:             AUTO 45  |
+| RSSI Crit:            AUTO 30  |
 |--------------------------------|
 |[OK] Edit/Cycle    [ESC] Back   |
 +--------------------------------+
 ```
 
-More rows: `Reset Sw:` · `Action: [Reset]` · `RSSI Low: AUTO 45` · `RSSI Crit: AUTO 30`
-(the labels read `LQ Low:` and `LQ Crit:` on CRSF).
+On CRSF the last two labels read `LQ Low:` and `LQ Crit:`.
 
 ### 5.3 Vario Setup
 
@@ -722,16 +759,18 @@ Source: `menu/screens/model.rs` → `update_vario_setup()`.
 +--------------------------------+
 |          VARIO SETUP           |
 |--------------------------------|
-|>Switch:                 OFF   <|
-| Climb Dead:          +0.2m/s   |
-| Sink Dead:           -1.0m/s   |
-| Sink Mode:            PULSE    |
+|>Switch:                   OFF <|
+| Climb Dead:           +0.2m/s  |
+| Sink Dead:            -1.0m/s  |
+| Sink Mode:              PULSE  |
+|. . . . . . . . . . . . . . . . |
+| Motor Mute:           ENABLED  |
 |--------------------------------|
 |[OK] Edit/Cycle    [ESC] Back   |
 +--------------------------------+
 ```
 
-The next row is `Motor Mute: ENABLED/DISABLED`. Sink modes are `MUTE` `PULSE` `DRONE`.
+Sink modes are `MUTE` `PULSE` `DRONE`.
 
 ### 5.4 Soaring / F5J Setup (`soaring` feature)
 
@@ -745,13 +784,18 @@ Source: `menu/screens/soaring.rs`.
 | Motor Ch:        CH3           |
 | Work Time:       10m           |
 | On Thr:          10%           |
+|. . . . . . . . . . . . . . . . |
+| Off Thr:         5%            |
+| Min Climb:       2s            |
+| Land Alt:        5m            |
+| Hold Secs:       3s            |
+| Audio Cues:      ON            |
 |--------------------------------|
 |[OK] Edit    [ESC] Back         |
 +--------------------------------+
 ```
 
-More rows: `Off Thr:` · `Min Climb:` · `Land Alt:` · `Hold Secs:` · `Audio Cues: ON/OFF`.
-Modes are `OFF` `F5J` `F3K`. The edit footer reads `[UP/DN] Val   [OK] Done`.
+Modes are `OFF` `F5J` `F3K`. With the mode set to `OFF`, only the `Mode` row is shown. The edit footer reads `[UP/DN] Val   [OK] Done`.
 
 ### 5.5 Logical Switches
 
@@ -766,12 +810,16 @@ of the switch being edited.
 | Func:           a>x            |
 | V1:             Thr            |
 | V2:             +50            |
+|. . . . . . . . . . . . . . . . |
+| AND Sw:         ---            |
+| Delay:          0.0s           |
+| Durat:          Cont.          |
 |--------------------------------|
 |[OK] Edit   [ESC] Back          |
 +--------------------------------+
 ```
 
-More rows: `AND Sw:` · `Delay:` (or `Max:` for STKY/EDGE) · `Durat:` (`Cont.` or seconds).
+For `STKY` and `EDGE` the `Delay:` row becomes `Max:`. `Durat:` is `Cont.` or a time in seconds.
 Functions are `OFF a>x a<x |a|>x |a|<x AND OR XOR a=b a>b a<b STKY EDGE`.
 The V2 label changes with the function (`V2:`, `Min:`, `Reset:`).
 
@@ -788,16 +836,20 @@ Source: `menu/screens/setup.rs` → `update_rx_setup()`. Open it from
 +--------------------------------+
 |         PROTOCOL SETUP         |
 |--------------------------------|
-| Proto:             AFHDS 2A    |
+| Proto:               AFHDS 2A  |
 |>[Bind: 1A2B3C4D]              <|
-| Link:           2-Way (Tlm)    |
-| Power:           100mW (HI)    |
+| Link:             2-Way (Tlm)  |
+| Power:             100mW (HI)  |
+|. . . . . . . . . . . . . . . . |
+| Servo Hz:                50Hz  |
+| RX Out:                   PWM  |
+| Serial:                 i-BUS  |
+| Range Test:               OFF  |
 |--------------------------------|
 |[OK] Start Bind   [ESC] Exit    |
 +--------------------------------+
 ```
 
-More rows: `Servo Hz:` · `RX Out: PWM/PPM` · `Serial: i-BUS/S.BUS` · `Range Test: OFF/ACTIVE`.
 Power levels are `100mW (HI)`, `10mW (MID)`, `1mW (LOW)`, and `100uW (TST)`. When no receiver
 is bound, the bind row reads `[Bind: 1-Way A3]`.
 
@@ -807,16 +859,20 @@ is bound, the bind row reads `[Bind: 1-Way A3]`.
 +--------------------------------+
 |         PROTOCOL SETUP         |
 |--------------------------------|
-| Proto:                 CRSF    |
-| Module:      External (Bay)    |
-| Baud:           420k (ELRS)    |
-|>Duplex:          Half (1W)    <|
+| Proto:                   CRSF  |
+| Module:        External (Bay)  |
+| Baud:             420k (ELRS)  |
+|>Duplex:             Half (1W) <|
+|. . . . . . . . . . . . . . . . |
+| Arm Mode:           CH5 (Std)  |
+| RX Num:                    00  |
+| [Configure Module]             |
 |--------------------------------|
 |[OK] Toggle Mode  [ESC] Exit    |
 +--------------------------------+
 ```
 
-More rows: `Arm Mode: CH5 (Std)/Switch` · `RX Num:` · `[Configure Module]`.
+Radios without an external bay have no `Module:` row.
 Baud rates are `115.2k (Low)`, `416.6k (TBS)`, `420k (ELRS)`, `921.6k (Fast)`, and `1.875M (Max)`.
 
 ### 6.3 MPM 4-in-1 / CC2500
@@ -825,18 +881,31 @@ Baud rates are `115.2k (Low)`, `416.6k (TBS)`, `420k (ELRS)`, `921.6k (Fast)`, a
 +--------------------------------+
 |         PROTOCOL SETUP         |
 |--------------------------------|
-| Proto:           MPM 4-in-1    |
-| Module:      External (Bay)    |
-| Status:                  OK    |
-|>Mode:                 FrSky   <|
+| Proto:             MPM 4-in-1  |
+| Module:        External (Bay)  |
+| Status:                    OK  |
+|>Mode:                   FrSky <|
+|. . . . . . . . . . . . . . . . |
+| Sub:                      D16  |
+| Ch. Mode:        CH_16 (1-16)  |
+| Bind Opt:               Telem  |
+| [Bind Receiver]                |
+| RX Num:                    00  |
+| Freq Tune:                 +0  |
+| AutoBind:                 OFF  |
+| Low Pwr:                  OFF  |
+| Range Check:              OFF  |
+| Failsafe:                Hold  |
+| FS Thr:                1000us  |
+| DSM Tools:         [Fwd Prog]  |
 |--------------------------------|
 |[OK] Edit         [ESC] Exit    |
 +--------------------------------+
 ```
 
-More rows: `Sub:` · `Ch. Mode: CH_8 (1-8)/CH_16 (1-16)` · `Bind Opt:` · `[Bind Receiver]` ·
-`RX Num:` · `Freq Tune:` · `AutoBind:` · `Low Pwr:` · `Range Check:` · `Failsafe: Hold/Custom` ·
-`FS Thr: 1000us` · `DSM Tools: [Fwd Prog]`.
+Some rows depend on the selected mode: `Sub:` appears only for modes with sub-protocols,
+`Ch. Mode:` and `Bind Opt:` only for modes with a D16 option, `FS Thr:` only when failsafe is
+supported, and `DSM Tools:` only for DSM over MPM (`dsm-fwd-prog` feature).
 
 ### 6.4 Spektrum DSM
 
@@ -844,16 +913,21 @@ More rows: `Sub:` · `Ch. Mode: CH_8 (1-8)/CH_16 (1-16)` · `Bind Opt:` · `[Bin
 +--------------------------------+
 |         PROTOCOL SETUP         |
 |--------------------------------|
-| Proto:         SPEKTRUM DSM    |
-| Module:      External (Bay)    |
-| Mode:             DSMX 11ms    |
-| Bus:            Native 125k    |
+| Proto:           SPEKTRUM DSM  |
+| Module:        External (Bay)  |
+|>Mode:               DSMX 11ms <|
+| Bus:              Native 125k  |
+|. . . . . . . . . . . . . . . . |
+| RX Num:                    00  |
+| [Bind DSM Receiver]            |
+| Power:                 NORMAL  |
+| [Forward Prog]                 |
 |--------------------------------|
 |[OK] Cycle Mode   [ESC] Exit    |
 +--------------------------------+
 ```
 
-More rows: `RX Num:` · `[Bind DSM Receiver]` · `Power: NORMAL/RANGE TEST` · `[Forward Prog]`.
+`Power:` toggles between `NORMAL` and `RANGE TEST`.
 
 ### 6.5 CRSF Devices (device discovery)
 
@@ -991,12 +1065,15 @@ Source: `menu/screens/mixer.rs` → `update_dual_rate()`.
 | Input:         Roll            |
 | Hi Rate:       100             |
 | Lo Rate:       70              |
+|. . . . . . . . . . . . . . . . |
+| Hi Expo:       +0%             |
+| Lo Expo:       +0%             |
 |--------------------------------|
 |[OK] Edit   [ESC] Exit          |
 +--------------------------------+
 ```
 
-More rows: `Hi Expo:` · `Lo Expo:`. The input axis cycles through `Roll`, `Pitch`, and `Yaw`.
+The input axis cycles through `Roll`, `Pitch`, and `Yaw`.
 
 ### 7.2 Throttle Curve
 
@@ -1038,12 +1115,45 @@ free mix lines.
 | Diff   +20                     |
 | GVars: [Edit GV1..5]           |
 | M01: CH5   <-  SA              |
+|. . . . . . . . . . . . . . . . |
+| M02: [DISABLED]                |
+| M03: [DISABLED]                |
+| M04: [DISABLED]                |
+| M05: [DISABLED]                |
+| M06: [DISABLED]                |
+| M07: [DISABLED]                |
+| M08: [DISABLED]                |
+| M09: [DISABLED]                |
+| M10: [DISABLED]                |
+| M11: [DISABLED]                |
+| M12: [DISABLED]                |
+| M13: [DISABLED]                |
+| M14: [DISABLED]                |
+| M15: [DISABLED]                |
+| M16: [DISABLED]                |
+| M17: [DISABLED]                |
+| M18: [DISABLED]                |
+| M19: [DISABLED]                |
+| M20: [DISABLED]                |
+| M21: [DISABLED]                |
+| M22: [DISABLED]                |
+| M23: [DISABLED]                |
+| M24: [DISABLED]                |
+| M25: [DISABLED]                |
+| M26: [DISABLED]                |
+| M27: [DISABLED]                |
+| M28: [DISABLED]                |
+| M29: [DISABLED]                |
+| M30: [DISABLED]                |
+| M31: [DISABLED]                |
+| M32: [DISABLED]                |
 |--------------------------------|
 |[OK] Select/Edit   [ESC] Back   |
 +--------------------------------+
 ```
 
-Unused lines read `M02: [DISABLED]`. Preset types: `OFF`, `DELTA/ELEVON`, `V-TAIL`,
+The parameter row (`Diff` here) only appears for preset types that take a parameter, so the
+list has 34 or 35 rows. Preset types: `OFF`, `DELTA/ELEVON`, `V-TAIL`,
 `FLAPERON`, `DIFF THRUST`, `TANK`, `M-TAIL`, `CROW/BFLY`.
 
 ### 7.4 Edit Mix Line
@@ -1058,12 +1168,16 @@ Source: `menu/screens/mixer.rs` → `update_mixer_line_edit()`.
 | Source:         SA             |
 | Wt Src:         None           |
 | Weight:         +100%          |
+|. . . . . . . . . . . . . . . . |
+| Offset:         +0%            |
+| Switch:         ON             |
+| Mode:           ADD (+)        |
 |--------------------------------|
 |[OK] Edit   [ESC] Back          |
 +--------------------------------+
 ```
 
-More rows: `Offset:` · `Switch:` · `Mode: ADD (+) / MULT (*) / REPL (:=)`.
+Modes are `ADD (+)`, `MULT (*)`, and `REPL (:=)`.
 While a source is being edited, moving a stick, switch, or pot selects it automatically.
 
 ### 7.5 Global Variables
@@ -1076,6 +1190,8 @@ While a source is being edited, moving a stick, switch, or pot selects it automa
 | GV2:            +0             |
 | GV3:            +0             |
 | GV4:            +0             |
+|. . . . . . . . . . . . . . . . |
+| GV5:            +0             |
 |--------------------------------|
 |[OK] Edit   [ESC] Back          |
 +--------------------------------+
@@ -1105,10 +1221,16 @@ momentary.
 +--------------------------------+
 |         MULTISWITCH 1          |
 |--------------------------------|
-|>Address:            32        <#
-| F1:  NAV                 S     #
+|>Address:            32        <|
+| F1:  NAV                 S     |
 | F2:  HEAD                S     |
 | F3:  HORN                T     |
+|. . . . . . . . . . . . . . . . |
+| F4:  FOG                 S     |
+| F5:  BEAC                S     |
+| F6:  STRB                S     |
+| F7:  SW7                 S     |
+| F8:  SW8                 S     |
 |--------------------------------|
 |[OK] Select  [ESC] Back         |
 +--------------------------------+
@@ -1139,10 +1261,25 @@ Source: `menu/screens/channels.rs` → `update_aux_channels()`.
 +--------------------------------+
 |        CHANNELS (1..18)        |
 |--------------------------------|
-|>CH05:   SA                    <|
-| CH06:   SB                     |
-| CH07:   SC                     |
-| CH08:   SD                     |
+| CH1 :   Roll                   |
+| CH2 :   Pitch                  |
+| CH3 :   ThC                    |
+| CH4 :   Yaw                    |
+|. . . . . . . . . . . . . . . . |
+|>CH5 :   SA                    <|
+| CH6 :   SB                     |
+| CH7 :   VRA                    |
+| CH8 :   VRB                    |
+| CH9 :   SC                     |
+| CH10:   SD                     |
+| CH11:   None                   |
+| CH12:   None                   |
+| CH13:   None                   |
+| CH14:   None                   |
+| CH15:   None                   |
+| CH16:   None                   |
+| CH17:   None                   |
+| CH18:   None                   |
 |--------------------------------|
 |[OK] Edit   [ESC] Exit          |
 +--------------------------------+
@@ -1164,6 +1301,21 @@ Source: `menu/screens/channels.rs` → `update_channel_reverse()`. Each row summ
 | 2:Pitch          R +5 100/100  |
 | 3:THC            N +0 100/100  |
 | 4:Yaw            N +0 100/100  |
+|. . . . . . . . . . . . . . . . |
+| 5:SA             N +0 100/100  |
+| 6:SB             N +0 100/100  |
+| 7:VRA            N +0 100/100  |
+| 8:VRB            N +0 100/100  |
+| 9:SC             N +0 100/100  |
+| 10:SD            N +0 100/100  |
+| 11:None          N +0 100/100  |
+| 12:None          N +0 100/100  |
+| 13:None          N +0 100/100  |
+| 14:None          N +0 100/100  |
+| 15:None          N +0 100/100  |
+| 16:None          N +0 100/100  |
+| 17:None          N +0 100/100  |
+| 18:None          N +0 100/100  |
 |--------------------------------|
 |[OK] Edit Ch   [ESC] Back       |
 +--------------------------------+
@@ -1197,20 +1349,31 @@ list. The FS-i6X rows are shown here.
 +--------------------------------+
 |          RADIO SETUP           |
 |--------------------------------|
-|>Thr Trim:              IDLE   <|
-| Beeper:             ENABLED    |
-| Beep Vol:                5     |
-| Tones:                 RICH    |
+|>Thr Trim:                IDLE <|
+| Beeper:               ENABLED  |
+| Beep Vol:                   5  |
+| Tones:                   RICH  |
+|. . . . . . . . . . . . . . . . |
+| BL Timer:              30 SEC  |
+| BL Level:                   8  |
+| Contrast:                  20  |
+| Bat Warn:                4.4V  |
+| USB Mode:            JOYSTICK  |
+| USB Passthru                >  |
+| Hardware Ext                >  |
+| Stick Mode:            MODE 2  |
+| Gimbals:                  POT  |
+| Units:                 METRIC  |
+| Input Modes                 >  |
 |--------------------------------|
 |[OK] Toggle/Cycle   [ESC] Back  |
 +--------------------------------+
 ```
 
-Full FS-i6X list: `Thr Trim` (`OFF (Lock)` / `IDLE` / `LINEAR`) · `Beeper` · `Beep Vol` ·
-`Tones` (`SIMPLE` / `RICH`) · `BL Timer` (`15/30/60 SEC` / `ALWAYS ON`) · `BL Level` ·
-`Contrast` · `Bat Warn` · `USB Mode` (`OFF` / `JOYSTICK` / `SERIAL` / `COMPOSITE`) ·
-`USB Passthru >` · `Hardware Ext >` · `Stick Mode` (`MODE 1` to `MODE 4`) ·
-`Gimbals` (`POT` / `HALL`) · `Units` (`METRIC` / `IMPERIAL`) · `Input Modes >`.
+Value options: `Thr Trim` (`OFF (Lock)` / `IDLE` / `LINEAR`), `Tones` (`SIMPLE` / `RICH`),
+`BL Timer` (`15/30/60 SEC` / `ALWAYS ON`), `USB Mode` (`OFF` / `JOYSTICK` / `SERIAL` /
+`COMPOSITE`), `Stick Mode` (`MODE 1` to `MODE 4`), `Gimbals` (`POT` / `HALL`), and `Units`
+(`METRIC` / `IMPERIAL`). `USB Passthru` only appears with the `usb-passthrough` feature.
 
 Rows that appear on other boards: `Voice Vol`, `Voice Intv`, `Voice Lang` (voice audio),
 `Flash Multi >` (F4 + SD), `Rear L (SWE)` and `Rear R (SWF)` (rear buttons),
@@ -1222,17 +1385,19 @@ Rows that appear on other boards: `Voice Vol`, `Voice Intv`, `Voice Lang` (voice
 +--------------------------------+
 |          HARDWARE EXT          |
 |--------------------------------|
-|>PC13 Pwr:          HIGH (N)   <|
-| Ext Sw:                 OFF    |
-| P7 Analog:              OFF    |
-| PPM Out:                OFF    |
+|>PC13 Pwr:            HIGH (N) <|
+| Ext Sw:                   OFF  |
+| P7 Analog:                OFF  |
+| PPM Out:                  OFF  |
+|. . . . . . . . . . . . . . . . |
+| Trainer In:               OFF  |
 |--------------------------------|
 |[OK] Toggle/Cycle   [ESC] Back  |
 +--------------------------------+
 ```
 
-The next row is `Trainer In: OFF / PF9 (ON) / DSMX SAT`. When enabled, the values read
-`Ext Sw: PC12+PC15`, `P7 Analog: AD12-15`, and `PPM Out: PF10 (ON)`.
+When enabled, the values read `Ext Sw: PC12+PC15`, `P7 Analog: AD12-15`,
+`PPM Out: PF10 (ON)`, and `Trainer In: PF9 (ON)` (or `DSMX SAT`).
 
 ### 9.3 Input Modes
 
@@ -1243,17 +1408,27 @@ of each analog or aux input. An `R` suffix means reversed.
 +--------------------------------+
 |          INPUT MODES           |
 |--------------------------------|
-|>SA (PA4):           DEFAULT   <|
-| SB (PA5):           DEFAULT    |
-| SC (PB0):           3-POS      |
-| SD (PB1):           2-POS R    |
+|>SA (PA4):             DEFAULT <|
+| SB (PA5):             DEFAULT  |
+| SC (PB0):               3-POS  |
+| SD (PB1):             2-POS R  |
+|. . . . . . . . . . . . . . . . |
+| VRA (PA6):            DEFAULT  |
+| VRB (PA7):            DEFAULT  |
+| VRC (PC2):                POT  |
+| VRD (PC3):                POT  |
+| VRE (PC4):                OFF  |
+| VRF (PC5):                OFF  |
+| SE:                      NORM  |
+| SF:                      NORM  |
 |--------------------------------|
 |[OK] Mode/Rev     [ESC] Back    |
 +--------------------------------+
 ```
 
 Modes are `DEFAULT`, `OFF`, `2-POS`, `3-POS`, `6-POS`, `POT`, `POT-D`, and `INST-TRIM`.
-The rows continue with `VRA (PA6):` to `VRF (PC5):` and the ext switches `SE:` / `SF:`.
+The `VRC` to `VRF` rows appear only when **P7 Analog** is enabled, and `SE:` / `SF:` only
+when **Ext Sw** is enabled (both in Hardware Ext). Without the mods the list has 6 rows.
 Editing has two steps: `[UP/DN] Mode  [OK] Dir`, then `[UP/DN] Rev   [OK] Save`.
 
 ### 9.4 USB Passthrough (`usb-passthrough` feature)
