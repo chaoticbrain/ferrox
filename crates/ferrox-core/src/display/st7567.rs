@@ -61,6 +61,15 @@ impl St7567 {
         }
     }
 
+    /// Immediately turn off the display backlight (used during soft-power shutdown).
+    pub fn backlight_off() {
+        unsafe {
+            if let Some(ref mut bus) = DISPLAY_BUS {
+                bus.set_backlight_level(0);
+            }
+        }
+    }
+
     /// Convenience helper for binary ON/OFF control.
     #[allow(dead_code)]
     pub fn set_backlight(&self, on: bool) {

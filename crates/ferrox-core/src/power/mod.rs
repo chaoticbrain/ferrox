@@ -85,10 +85,14 @@ pub fn power_off() -> ! {
 
     #[cfg(not(test))]
     {
+        // Turn off LCD backlight immediately for instant visual confirmation to release the power button.
+        crate::display::St7567::backlight_off();
+        crate::watchdog::feed();
         if let Some(ref mut d) = crate::hal::get_power_driver() {
             d.latch_off();
         }
         loop {
+            crate::watchdog::feed();
             cortex_m::asm::wfi();
         }
     }

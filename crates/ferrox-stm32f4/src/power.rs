@@ -40,15 +40,22 @@ impl<H: Qx7HalDescriptor> PowerDriver for Stm32f4PowerDriver<H> {
     }
 
     fn latch_off(&mut self) {
-        // Turn off status LED
+        // Turn off status LED and RF module power rails
         if let Some(led) = H::LED_STATUS {
             led.set_low();
         }
+        H::INT_RF_PWR.set_low();
+        H::EXT_RF_PWR.set_low();
 
-        // Release power latch
+        // Release soft-power latch (PA6 on X9 Lite/S, PD0 on Q X7/Pocket/Zorro/T-Lite)
         H::PWR_ON_PIN.set_low();
+
+        // Continuously feed IWDG while the user releases the power button (or bulk caps drain):
+        // if IWDG fires while VDD is still up, EdgeTX bootloader's pwrResetHandler() sees
+        // IWDGRSTF and immediately re-latches PWR_ON HIGH, rebooting the transmitter.
         loop {
-            cortex_m::asm::wfi();
+            crate::watchdog::feed();
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 20);
         }
     }
 
