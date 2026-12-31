@@ -698,6 +698,21 @@ pub fn update_link(
                 &mut base,
             );
             frame[..len].copy_from_slice(&base[..len]);
+            // Forward Programming: hand a pending command to the one-shot trailer
+            // below, so it goes out in the same burst as this frame.
+            #[cfg(feature = "dsm-fwd-prog")]
+            if spec.wire_id == MPM_PROTO_DSM
+                && len == 27
+                && !binding
+                && can_send_ext_trailer()
+                && is_ext_oneshot_idle()
+            {
+                let engine = crate::dsm::get_config_engine();
+                engine.poll_tick(now_ms);
+                if let Some(cmd) = engine.tx_pending_cmd.take() {
+                    queue_ext_oneshot(&crate::dsm::fwd_prog_trailer(&cmd));
+                }
+            }
             if len == 27 {
                 let mut ext = [0u8; 8];
                 let ext_len = pop_ext_trailer_if_ready(binding, &mut ext);
@@ -707,18 +722,6 @@ pub fn update_link(
                 }
             }
             crate::uart::write_bytes(&frame[..len]);
-            #[cfg(feature = "dsm-fwd-prog")]
-            if spec.wire_id == MPM_PROTO_DSM {
-                let engine = crate::dsm::get_config_engine();
-                engine.poll_tick(now_ms);
-                if let Some(cmd) = engine.tx_pending_cmd.take() {
-                    let mut ext_frame = [0u8; 10];
-                    ext_frame[0] = 0x54;
-                    ext_frame[1] = 0x70;
-                    ext_frame[2..10].copy_from_slice(&cmd);
-                    crate::uart::write_bytes(&ext_frame);
-                }
-            }
             MPM_TELEM.packets_sent = MPM_TELEM.packets_sent.wrapping_add(1);
         }
     }
@@ -1782,6 +1785,45 @@ mod tests {
         }
         assert!(telem.connected);
         assert_eq!(telem.packets_received, 1);
+    }
+
+    #[cfg(feature = "dsm-fwd-prog")]
+    #[test]
+    fn test_mpm_dsm_forward_prog_trailer_on_frame() {
+        set_enabled(false);
+        set_enabled(true);
+        clear_ext_outbox();
+        crate::uart::mock::clear();
+        let engine = crate::dsm::get_config_engine();
+        *engine = crate::dsm::fwd_prog::DsmConfigEngine::new();
+        engine.send_action(3, 300);
+
+        let chs = [1500u16; NUM_CHANNELS];
+        let fs_chs = [crate::storage::FAILSAFE_CH_HOLD; crate::storage::NUM_FAILSAFE_CHANNELS];
+        let dsmx = MpmProtocol::from_u8(8).spec();
+        update_link(
+            200_000,
+            &chs,
+            dsmx,
+            0,
+            0,
+            0,
+            false,
+            false,
+            0,
+            crate::storage::FAILSAFE_MODE_HOLD,
+            &fs_chs,
+        );
+
+        // A single 34-byte write; no second frame
+        let tx = crate::uart::mock::take_tx();
+        assert_eq!(tx.len(), 1);
+        assert_eq!(tx[0].len(), 27 + 7);
+        let [vh, vl] = 300i16.to_be_bytes();
+        assert_eq!(&tx[0][27..], &[0x76, 0x20, 3, vh, vl, 0, 0]);
+
+        *crate::dsm::get_config_engine() = crate::dsm::fwd_prog::DsmConfigEngine::new();
+        set_enabled(false);
     }
 
     #[test]

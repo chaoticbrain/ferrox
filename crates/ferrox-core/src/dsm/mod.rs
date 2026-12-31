@@ -562,18 +562,17 @@ pub fn update_link(
                 &mut frame,
             );
 
+            // Forward Programming: the 7-byte trailer rides on this frame, in the same
+            // burst. The module only takes it as one 27 + 7 byte frame.
             #[cfg(feature = "dsm-fwd-prog")]
-            {
+            if !binding {
                 let engine = get_config_engine();
                 engine.poll_tick(now_ms);
                 if let Some(cmd) = engine.tx_pending_cmd.take() {
-                    // MULTI-Module DSM Telemetry Pass-Through extension frame (option = 0x70)
-                    let mut ext_frame = [0u8; 10];
-                    ext_frame[0] = 0x54; // Extended stream sync
-                    ext_frame[1] = 0x70; // FwdProg / Spektrum Telemetry pass-through command
-                    ext_frame[2..10].copy_from_slice(&cmd);
-                    crate::uart::write_bytes(&frame);
-                    crate::uart::write_bytes(&ext_frame);
+                    let mut ext = [0u8; 27 + 7];
+                    ext[..27].copy_from_slice(&frame);
+                    ext[27..].copy_from_slice(&fwd_prog_trailer(&cmd));
+                    crate::uart::write_bytes(&ext);
                     return;
                 }
             }
@@ -894,6 +893,15 @@ pub fn get_config_engine() -> &'static mut fwd_prog::DsmConfigEngine {
     unsafe { &mut *core::ptr::addr_of_mut!(DSM_ENGINE) }
 }
 
+/// Turn a Forward Programming command (`[0x09, msg…]`) into the 7-byte MULTI serial
+/// trailer `0x70 | len, msg[0..len]` (DIY-Multiprotocol-TX-Module `DSM_FWD_PGM`: the
+/// module puts data byte `i` in frame slot word `0x70 + i`, up to 6 bytes). `0x09` is
+/// the engine's Forward Programming marker. It isn't sent, so `msg` is the 6 bytes after it.
+#[cfg(feature = "dsm-fwd-prog")]
+pub const fn fwd_prog_trailer(cmd: &[u8; 8]) -> [u8; 7] {
+    [0x70 | 6, cmd[1], cmd[2], cmd[3], cmd[4], cmd[5], cmd[6]]
+}
+
 #[cfg(feature = "dsm-fwd-prog")]
 pub fn start_forward_prog() {
     get_config_engine().start();
@@ -1208,6 +1216,39 @@ mod tests {
         assert!(t2.connected);
         assert_eq!(t2.alt_dm, 950);
         assert_eq!(t2.alt_m, 95);
+        set_enabled(false);
+    }
+
+    #[cfg(feature = "dsm-fwd-prog")]
+    #[test]
+    fn test_fwd_prog_trailer_rides_on_one_frame() {
+        // 0x70 | 6 data bytes, the 0x09 engine marker dropped
+        assert_eq!(
+            fwd_prog_trailer(&[0x09, 0x20, 1, 0, 42, 0, 0, 0]),
+            [0x76, 0x20, 1, 0, 42, 0, 0]
+        );
+
+        set_enabled(false);
+        set_enabled(true);
+        set_bind_mode(false);
+        crate::uart::mock::clear();
+        let engine = get_config_engine();
+        *engine = fwd_prog::DsmConfigEngine::new();
+        engine.start();
+
+        let chs = [1500u16; NUM_CHANNELS];
+        update_link(60_000, &chs, DsmSubProtocol::Dsmx22, 0, false, false);
+
+        // One write: the 27-byte frame and the 7-byte trailer together. The module
+        // only takes the trailer as one 27 + 7 byte frame (RXBUFFER_SIZE = 36).
+        let tx = crate::uart::mock::take_tx();
+        assert_eq!(tx.len(), 1);
+        assert_eq!(tx[0].len(), 27 + 7);
+        assert_eq!(tx[0][0], 0x55);
+        assert_eq!(&tx[0][27..], &[0x76, 0x10, 0, 0, 0, 0, 0]);
+        assert!(get_config_engine().tx_pending_cmd.is_none());
+
+        *get_config_engine() = fwd_prog::DsmConfigEngine::new();
         set_enabled(false);
     }
 }
