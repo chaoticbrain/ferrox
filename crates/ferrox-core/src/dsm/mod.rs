@@ -583,6 +583,17 @@ pub fn update_link(
     }
 }
 
+/// Where the 16-byte Spektrum frame starts in a MULTI `0x04` telemetry payload of `len` bytes:
+/// MULTI sends an RSSI byte first (17 bytes); a bare frame (16) or a 2-byte header (18) also parse.
+#[inline]
+pub const fn dsm_telem_offset(len: usize) -> usize {
+    match len {
+        0..=16 => 0,
+        17 => 1,
+        _ => 2,
+    }
+}
+
 /// Timeout (ms) after which DSM telemetry is considered disconnected.
 const DSM_TELEM_TIMEOUT_MS: u32 = 2000;
 
@@ -613,9 +624,10 @@ pub fn poll_telemetry(now_ms: u32) {
                             DSM_BIND_CONFIRMED = false;
                         }
                     }
-                    // 0x04: Spektrum 16-byte telemetry frame (raw 16 B or 2-byte MPM header + 16 B)
+                    // 0x04: Spektrum 16-byte telemetry frame. MULTI sends RSSI + 16 B (17);
+                    // also accept a bare 16 B frame or a 2-byte header + 16 B.
                     0x04 if len >= 16 => {
-                        let off = if len >= 18 { 2 } else { 0 };
+                        let off = dsm_telem_offset(len);
                         let mut telem_buf = [0u8; 16];
                         telem_buf.copy_from_slice(&payload[off..off + 16]);
                         if decode_spektrum_sensor(&telem_buf, &mut DSM_TELEMETRY) {
@@ -1208,6 +1220,37 @@ mod tests {
         assert!(t2.connected);
         assert_eq!(t2.alt_dm, 950);
         assert_eq!(t2.alt_m, 95);
+        set_enabled(false);
+    }
+
+    /// Build a real MULTI `0x04` DSM telemetry packet: `'M' 'P' 0x04 17 RSSI frame[16]`.
+    fn mpm_dsm_telem_packet(frame: &[u8; 16]) -> [u8; 21] {
+        let mut pkt = [0u8; 21];
+        pkt[..4].copy_from_slice(&[b'M', b'P', 0x04, 17]);
+        pkt[4] = 0x5A; // RSSI
+        pkt[5..].copy_from_slice(frame);
+        pkt
+    }
+
+    #[test]
+    fn test_dsm_mpm_17byte_rssi_prefix_telemetry() {
+        // MULTI firmware sends RSSI + 16 bytes; the frame starts at payload[1].
+        assert_eq!(dsm_telem_offset(16), 0);
+        assert_eq!(dsm_telem_offset(17), 1);
+        assert_eq!(dsm_telem_offset(18), 2);
+
+        set_enabled(false);
+        set_enabled(true);
+        crate::uart::mock::clear();
+        let mut frame = [0xFFu8; 16];
+        frame[0] = TELEM_ID_ALTITUDE;
+        frame[1] = 0x00;
+        frame[2..4].copy_from_slice(&1234i16.to_be_bytes());
+        crate::uart::mock::push_rx_bytes(&mpm_dsm_telem_packet(&frame));
+        poll_telemetry(100);
+        let t = get_telemetry();
+        assert!(t.connected);
+        assert_eq!(t.alt_dm, 1234);
         set_enabled(false);
     }
 }

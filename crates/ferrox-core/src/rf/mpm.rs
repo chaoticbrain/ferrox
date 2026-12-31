@@ -1080,9 +1080,14 @@ pub fn process_mpm_packet(pkt_type: u8, payload: &[u8], now_ms: u32, telem: &mut
                 }
             }
         }
-        // 0x04: Spektrum DSM Flight Log telemetry via MPM (16-byte or 2+16-byte payload)
+        // 0x04: Spektrum DSM telemetry via MPM. MULTI sends RSSI + 16 B (17);
+        // also accept a bare 16 B frame or a 2-byte header + 16 B.
         0x04 if payload.len() >= 16 => {
-            let off = if payload.len() >= 18 { 2 } else { 0 };
+            let off = match payload.len() {
+                16 => 0,
+                17 => 1,
+                _ => 2,
+            };
             let frame = &payload[off..off + 16];
             if frame[0] == 0x7F || frame[0] == 0xFE {
                 let frame_losses = u16::from_be_bytes([frame[8], frame[9]]);
