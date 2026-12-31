@@ -734,25 +734,18 @@ impl BackgroundIdleManager {
             let curr = flight.state.aux_pots[idx + 4];
             let mode = storage.radio.get_adc_mode(idx + 4);
 
-            if ActiveBoard::HAS_JOG_WHEELS {
-                // FS-i6S: Only continuous pots beep on center, detented pots and spring wheels do not.
-                // Uses hysteresis deadband: arms when outside ±40, beeps once upon entering ±20.
-                if mode == AdcInputMode::Pot {
-                    if curr.abs() >= 40 {
-                        self.pot_center_armed[idx] = true;
-                    } else if self.pot_center_armed[idx] && curr.abs() <= 20 {
-                        buzzer.pot_center_click();
-                        self.pot_center_armed[idx] = false;
-                    }
-                } else {
+            // Only active continuous potentiometers beep on center crossing.
+            // Hysteresis deadband (arm outside ±40, fire once inside ±20) prevents ADC noise
+            // or disabled/unpopulated pot channels from chattering on the buzzer.
+            if mode == AdcInputMode::Pot {
+                if curr.abs() >= 40 {
+                    self.pot_center_armed[idx] = true;
+                } else if self.pot_center_armed[idx] && curr.abs() <= 20 {
+                    buzzer.pot_center_click();
                     self.pot_center_armed[idx] = false;
                 }
             } else {
-                // Standard FS-i6X: Detect transitions across deadband ±25 from outside (|prev| >= 25 && |curr| < 25)
-                let prev = &mut self.prev_pots[idx];
-                if prev.abs() >= 25 && curr.abs() < 25 {
-                    buzzer.pot_center_click();
-                }
+                self.pot_center_armed[idx] = false;
             }
             self.prev_pots[idx] = curr;
         }

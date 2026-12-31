@@ -28,6 +28,7 @@ impl Qx7FamilyProfile for TLiteSpec {
     )
     .as_bytes();
 
+    const HAS_S1_POT: bool = false;
     const HAS_S2_POT: bool = false;
     const HAS_ROTARY_ENCODER: bool = false;
     // 1S 18650 battery pack (warning adjustable 3.3V..4.4V, default 3.6V, gauge full at 4.2V)
@@ -75,5 +76,13 @@ mod tests {
         // EdgeTX TLITE divider: raw=1200 -> 1200 * 640 * 123 / 26214 + 200 = 3803 mV
         let mv = <TLiteSpec as BoardProfile>::calculate_battery_mv(1200);
         assert!((3800..=3806).contains(&mv), "unexpected 1S mv: {mv}");
+        assert_eq!(
+            <TLiteSpec as BoardProfile>::default_adc_mode(4),
+            AdcInputMode::Off
+        );
+        assert_eq!(
+            <TLiteSpec as BoardProfile>::default_adc_mode(5),
+            AdcInputMode::Off
+        );
     }
 }

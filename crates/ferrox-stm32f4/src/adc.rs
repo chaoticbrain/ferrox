@@ -220,6 +220,12 @@ impl<H: Qx7HalDescriptor> AdcDriver for Stm32f4AdcDriver<H> {
                 gpiob.moder.modify(|r, w| w.bits(r.bits() | 0x03));
                 gpioc.moder.modify(|r, w| w.bits(r.bits() | 0x03));
                 8
+            } else if !H::HAS_S1 && !H::HAS_S2 {
+                // Pot-less boards (Jumper T-Lite V1/V2): PA0..PA3 (sticks), PC0 (VBAT) only.
+                // Do NOT configure floating PB0/PA6 as analog inputs (prevents S&H charge coupling from PA3).
+                gpioa.moder.modify(|r, w| w.bits(r.bits() | 0xFF));
+                gpioc.moder.modify(|r, w| w.bits(r.bits() | 0x03));
+                5
             } else {
                 // Standard Q X7 family: PA0..PA3 (sticks), PA6 (S2), PB0 (S1), PC0 (VBAT)
                 gpioa
@@ -294,6 +300,11 @@ impl<H: Qx7HalDescriptor> AdcDriver for Stm32f4AdcDriver<H> {
                 adc1.sqr3
                     .write(|w| w.bits(0 | (1 << 5) | (2 << 10) | (3 << 15) | (8 << 20) | (6 << 25)));
                 adc1.sqr2.write(|w| w.bits(10 | (5 << 5)));
+            } else if !H::HAS_S1 && !H::HAS_S2 {
+                // Pot-less 5-ch scan: SQ1..4 = IN0,1,2,3 (sticks), SQ5 = IN10 (PC0 VBAT)
+                adc1.sqr3
+                    .write(|w| w.bits(0 | (1 << 5) | (2 << 10) | (3 << 15) | (10 << 20)));
+                adc1.sqr2.write(|w| w.bits(0));
             } else {
                 // Standard 7-ch scan: SQ1..6 = IN0,1,2,3,8,6; SQ7=IN10 (PC0 VBAT)
                 adc1.sqr3
@@ -349,6 +360,16 @@ impl<H: Qx7HalDescriptor> AdcDriver for Stm32f4AdcDriver<H> {
                         2048,                 // S2 (unused)
                         raw_dma[5].min(4095), // VBAT
                     )
+                } else if !H::HAS_S1 && !H::HAS_S2 {
+                    // Pot-less 5-ch scan: [RV(PA0), RH(PA1), LV(PA2), LH(PA3), VBAT(PC0)]
+                    let raw_rv = raw_dma[0].min(4095);
+                    let raw_rh = raw_dma[1].min(4095);
+                    let (raw_lv, raw_lh) = if H::SWAP_LH_LV_ADC {
+                        (raw_dma[3].min(4095), raw_dma[2].min(4095))
+                    } else {
+                        (raw_dma[2].min(4095), raw_dma[3].min(4095))
+                    };
+                    (raw_rv, raw_rh, raw_lv, raw_lh, 2048, 2048, raw_dma[4].min(4095))
                 } else {
                     let raw_rv = raw_dma[0].min(4095);
                     let raw_rh = raw_dma[1].min(4095);
@@ -415,7 +436,15 @@ impl<H: Qx7HalDescriptor> AdcDriver for Stm32f4AdcDriver<H> {
             dest[5] = sb_adc;
 
             // S1 / P1 Pot (dest[6])
-            dest[6] = if H::S1_INVERT { 4095 - raw_s1 } else { raw_s1 };
+            dest[6] = if H::HAS_S1 {
+                if H::S1_INVERT {
+                    4095 - raw_s1
+                } else {
+                    raw_s1
+                }
+            } else {
+                2048
+            };
 
             // S2 / P2 Pot (dest[7])
             dest[7] = if H::HAS_S2 {

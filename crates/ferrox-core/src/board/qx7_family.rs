@@ -300,6 +300,7 @@ pub trait Qx7FamilyProfile: Copy + Clone + 'static {
     const CLI_PAUSE_PROMPT: &'static [u8];
     const STATUS_BANNER: &'static [u8];
 
+    const HAS_S1_POT: bool = true;
     const HAS_S2_POT: bool;
     const BUILTIN_ADC_COUNT: usize = 6;
     const EXTRA_ANALOG_LABELS: &'static [&'static str] = &[];
@@ -622,6 +623,20 @@ macro_rules! impl_qx7_board_profile {
                     1 => <$spec as Qx7FamilyProfile>::DEFAULT_SB_MODE,
                     2 => <$spec as Qx7FamilyProfile>::DEFAULT_SC_MODE,
                     3 => <$spec as Qx7FamilyProfile>::DEFAULT_SD_MODE,
+                    4 => {
+                        if <$spec as Qx7FamilyProfile>::HAS_S1_POT {
+                            AdcInputMode::Pot
+                        } else {
+                            AdcInputMode::Off
+                        }
+                    }
+                    5 => {
+                        if <$spec as Qx7FamilyProfile>::HAS_S2_POT {
+                            AdcInputMode::Pot
+                        } else {
+                            AdcInputMode::Off
+                        }
+                    }
                     6 => <$spec as Qx7FamilyProfile>::DEFAULT_ADC6_MODE,
                     _ => AdcInputMode::Pot,
                 }
@@ -641,13 +656,21 @@ macro_rules! impl_qx7_board_profile {
                     }
                 };
                 let aux_names = <$spec as Qx7FamilyProfile>::AUX_NAMES;
-                for i in 0..5usize {
+                for i in 0..4usize {
                     let lbl = if i < aux_names.len() {
                         aux_names[i]
                     } else {
                         "AUX:"
                     };
                     push(lbl, InputModeKind::Adc(i as u8));
+                }
+                if <$spec as Qx7FamilyProfile>::HAS_S1_POT {
+                    let lbl = if aux_names.len() > 4 {
+                        aux_names[4]
+                    } else {
+                        "S1:"
+                    };
+                    push(lbl, InputModeKind::Adc(4));
                 }
                 if <$spec as Qx7FamilyProfile>::HAS_S2_POT {
                     let lbl = if aux_names.len() > 5 {
@@ -685,8 +708,8 @@ macro_rules! impl_qx7_board_profile {
                 let has_6btn = <$spec as Qx7FamilyProfile>::HAS_FUNC_SWITCHES
                     || <$spec as Qx7FamilyProfile>::HAS_ADC_6POS_BUTTONS;
                 match src {
-                    0..=4 => true,                       // None, Roll, Pitch, Thr, Yaw
-                    5 => radio.get_adc_mode(4).is_pot(), // S1 / P1
+                    0..=4 => true, // None, Roll, Pitch, Thr, Yaw
+                    5 => <$spec as Qx7FamilyProfile>::HAS_S1_POT && radio.get_adc_mode(4).is_pot(), // S1 / P1
                     6 => <$spec as Qx7FamilyProfile>::HAS_S2_POT && radio.get_adc_mode(5).is_pot(), // S2 / P2
                     7 => matches!(
                         radio.get_adc_mode(0),

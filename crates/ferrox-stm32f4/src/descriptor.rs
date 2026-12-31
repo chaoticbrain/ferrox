@@ -198,6 +198,9 @@ pub trait Qx7HalDescriptor: 'static {
     /// Invert stick axes: `[RV, RH, LV, LH]`.
     const STICK_INVERT: [bool; 4] = [false, true, false, true];
 
+    /// Whether S1 (P1) potentiometer is physically present (`false` on Jumper T-Lite).
+    const HAS_S1: bool = true;
+
     /// Invert S1 (P1) potentiometer.
     const S1_INVERT: bool = true;
 
@@ -888,6 +891,7 @@ pub struct TLiteF2Hal;
 
 impl Qx7HalDescriptor for TLiteF2Hal {
     const STICK_INVERT: [bool; 4] = [true, false, false, true];
+    const HAS_S1: bool = false;
     const HAS_S2: bool = false;
     const LCD_VERT_INVERT: bool = true;
     const LCD_HORIZ_INVERT: bool = false;
