@@ -1145,7 +1145,7 @@ MPM (`dsm-fwd-prog` feature), and the receiver tool rows only for supported mode
 | Proto:           SPEKTRUM DSM  |
 | Module:        External (Bay)  |
 |>Mode:               DSMX 11ms <|
-| Bus:              Native 125k  |
+| Bus:                 MPM 100k  |
 |. . . . . . . . . . . . . . . . |
 | RX Num:                    00  |
 | [Bind DSM Receiver]            |
@@ -1158,6 +1158,10 @@ MPM (`dsm-fwd-prog` feature), and the receiver tool rows only for supported mode
 ```
 
 `Power:` toggles between `NORMAL` and `RANGE TEST`.
+
+`[Forward Prog]` only shows on the `MPM 100k` bus. Forward Programming rides on the
+MULTI-Module frame trailer, which the `Native 125k` serial frame doesn't have, so on that
+bus the row is hidden, and so is `[Forward Prog]` on the DSM Failsafe screen.
 
 ### 6.5 CRSF Devices (device discovery)
 
