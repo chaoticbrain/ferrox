@@ -390,9 +390,14 @@ fn update_bind(
                 lcd.draw_str_4x6(4, 39, "SCANNING CANDIDATES...", false);
                 widgets::draw_footer(lcd, "[ESC] Cancel");
             } else {
-                for slot in 0..cand_cnt.min(3) {
+                for (slot, cand) in snap
+                    .bind_candidates
+                    .iter()
+                    .enumerate()
+                    .take(cand_cnt.min(3))
+                {
                     let mut nbuf = [0u8; 8];
-                    let name = clean_rx_name(&snap.bind_candidates[slot], &mut nbuf);
+                    let name = clean_rx_name(cand, &mut nbuf);
                     widgets::draw_list_row_right(
                         lcd,
                         slot,

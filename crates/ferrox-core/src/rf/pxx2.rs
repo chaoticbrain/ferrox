@@ -1201,13 +1201,11 @@ fn process_frame(st: &mut Pxx2State, frame: &[u8], now_ms: u32) {
                 0x00 if len >= 11 && frame.len() >= 12 && st.bind_step == BindStep::Scanning => {
                     let name = &frame[4..12];
                     let cnt = st.bind_candidate_count as usize;
-                    let mut dup = false;
-                    for i in 0..cnt {
-                        if st.bind_candidates[i] == name {
-                            dup = true;
-                            break;
-                        }
-                    }
+                    let dup = st
+                        .bind_candidates
+                        .iter()
+                        .take(cnt)
+                        .any(|cand| cand.as_slice() == name);
                     if !dup && cnt < PXX2_MAX_RECEIVERS {
                         st.bind_candidates[cnt].copy_from_slice(name);
                         st.bind_candidate_count = (cnt + 1) as u8;
