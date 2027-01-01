@@ -249,10 +249,16 @@ impl CalibWizard {
                 widgets::draw_header(lcd, "CALIBRATION (2/2)");
 
                 let is_general = storage.active_model().model_type().is_general();
+                // Physical stick ADC order is [RH, RV, LV, LH]; label per configured stick mode.
                 let stick_labels = if is_general {
                     ["1", "2", "3", "4"]
                 } else {
-                    ["A", "E", "T", "R"]
+                    match storage.radio.stick_mode {
+                        0 => ["A", "T", "E", "R"], // Mode 1: RH=A, RV=T, LV=E, LH=R
+                        2 => ["R", "T", "E", "A"], // Mode 3: RH=R, RV=T, LV=E, LH=A
+                        3 => ["R", "E", "T", "A"], // Mode 4: RH=R, RV=E, LV=T, LH=A
+                        _ => ["A", "E", "T", "R"], // Mode 2: RH=A, RV=E, LV=T, LH=R
+                    }
                 };
 
                 // Render flight sticks using the dedicated widget
