@@ -1842,7 +1842,7 @@ mod tests {
         assert_eq!(tx.len(), 1);
         assert_eq!(tx[0].len(), 27 + 7);
         let [vh, vl] = 300i16.to_be_bytes();
-        assert_eq!(&tx[0][27..], &[0x76, 0x20, 3, vh, vl, 0, 0]);
+        assert_eq!(&tx[0][27..], &[0x74, 0x20, 3, vh, vl, 0, 0]);
 
         *crate::dsm::get_config_engine() = crate::dsm::fwd_prog::DsmConfigEngine::new();
         set_enabled(false);

@@ -708,6 +708,34 @@ pub mod fwd_prog {
         }
     }
 
+    /// One Forward Programming command: the request byte and its arguments, with the
+    /// real length kept so the MULTI trailer can say how many bytes are data. At most
+    /// 6 bytes: the module's `DSM_FWD_PGM` has 6 data slots.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    pub struct FpCommand {
+        bytes: [u8; 6],
+        len: u8,
+    }
+
+    impl FpCommand {
+        /// Panics (at compile time when `const`) if `msg` is empty or over 6 bytes.
+        pub const fn new(msg: &[u8]) -> Self {
+            assert!(!msg.is_empty() && msg.len() <= 6);
+            let mut bytes = [0u8; 6];
+            let mut i = 0;
+            while i < msg.len() {
+                bytes[i] = msg[i];
+                i += 1;
+            }
+            Self { bytes, len: msg.len() as u8 }
+        }
+
+        /// The bytes to send, without padding.
+        pub fn msg(&self) -> &[u8] {
+            &self.bytes[..self.len as usize]
+        }
+    }
+
     pub struct DsmConfigEngine {
         pub mode: DsmConfigMode,
         pub menu_id: u16,
@@ -717,7 +745,7 @@ pub mod fwd_prog {
         pub lines: [FpMenuLine; MAX_FP_LINES],
         pub line_count: usize,
         pub textgen_rows: [[u8; MAX_LINE_LEN]; 8],
-        pub tx_pending_cmd: Option<[u8; 8]>,
+        pub tx_pending_cmd: Option<FpCommand>,
         pub rx_version: u8,
         pub last_activity_ms: u32,
         pub last_req_ms: u32,
@@ -753,18 +781,18 @@ pub mod fwd_prog {
             self.line_count = 0;
             self.retry_count = 0;
             self.next_line_req = 0;
-            self.tx_pending_cmd = Some([0x09, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+            self.tx_pending_cmd = Some(FpCommand::new(&[0x10]));
         }
 
         /// Request menu line by slot index.
         pub fn request_line(&mut self, slot: u8) {
-            self.tx_pending_cmd = Some([0x09, 0x13, slot, 0x00, 0x00, 0x00, 0x00, 0x00]);
+            self.tx_pending_cmd = Some(FpCommand::new(&[0x13, slot]));
         }
 
         /// Request navigation back to parent menu.
         pub fn navigate_back(&mut self) {
             let [mh, ml] = self.parent_menu_id.to_be_bytes();
-            self.tx_pending_cmd = Some([0x09, 0x11, mh, ml, 0x00, 0x00, 0x00, 0x00]);
+            self.tx_pending_cmd = Some(FpCommand::new(&[0x11, mh, ml]));
             self.line_count = 0;
             self.next_line_req = 0;
         }
@@ -782,7 +810,7 @@ pub mod fwd_prog {
         /// Exit Forward Programming mode.
         pub fn exit(&mut self) {
             self.mode = DsmConfigMode::Disconnected;
-            self.tx_pending_cmd = Some([0x09, 0x1F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+            self.tx_pending_cmd = Some(FpCommand::new(&[0x1F]));
         }
 
         /// Periodic tick for retry timeouts and keep-alives.
@@ -794,8 +822,7 @@ pub mod fwd_prog {
                         self.last_req_ms = now_ms;
                         if self.retry_count < 10 {
                             self.retry_count += 1;
-                            self.tx_pending_cmd =
-                                Some([0x09, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+                            self.tx_pending_cmd = Some(FpCommand::new(&[0x10]));
                         }
                     }
                 }
@@ -812,7 +839,7 @@ pub mod fwd_prog {
                         // Periodic keep-alive frame every 1000ms so receiver doesn't exit programming
                         self.last_activity_ms = now_ms;
                         let [mh, ml] = self.menu_id.to_be_bytes();
-                        self.tx_pending_cmd = Some([0x09, 0x00, mh, ml, 0x00, 0x00, 0x00, 0x00]);
+                        self.tx_pending_cmd = Some(FpCommand::new(&[0x00, mh, ml]));
                     }
                 }
                 _ => {}
@@ -835,7 +862,7 @@ pub mod fwd_prog {
                         self.next_line_req = 0;
                         // Request root menu header
                         let [mh, ml] = self.menu_id.to_be_bytes();
-                        self.tx_pending_cmd = Some([0x09, 0x11, mh, ml, 0x00, 0x00, 0x00, 0x00]);
+                        self.tx_pending_cmd = Some(FpCommand::new(&[0x11, mh, ml]));
                     }
                     // 0x02: Menu Title String
                     0x02 => {
@@ -904,7 +931,7 @@ pub mod fwd_prog {
         /// Queue a Forward Programming navigation or value update command.
         pub fn send_action(&mut self, line_id: u8, value: i16) {
             let [vh, vl] = value.to_be_bytes();
-            self.tx_pending_cmd = Some([0x09, 0x20, line_id, vh, vl, 0, 0, 0]);
+            self.tx_pending_cmd = Some(FpCommand::new(&[0x20, line_id, vh, vl]));
         }
     }
 
@@ -923,13 +950,18 @@ pub fn get_config_engine() -> &'static mut fwd_prog::DsmConfigEngine {
     unsafe { &mut *core::ptr::addr_of_mut!(DSM_ENGINE) }
 }
 
-/// Turn a Forward Programming command (`[0x09, msg…]`) into the 7-byte MULTI serial
-/// trailer `0x70 | len, msg[0..len]` (DIY-Multiprotocol-TX-Module `DSM_FWD_PGM`: the
-/// module puts data byte `i` in frame slot word `0x70 + i`, up to 6 bytes). `0x09` is
-/// the engine's Forward Programming marker. It isn't sent, so `msg` is the 6 bytes after it.
+/// Turn a Forward Programming command into the 7-byte MULTI serial trailer
+/// `0x70 | len, msg[0..len]`, zero-filled to 7 (DIY-Multiprotocol-TX-Module
+/// `DSM_FWD_PGM`: the module only takes a 27 + 7 byte frame, reads the data count from
+/// the low nibble, and puts data byte `i` in frame slot word `0x70 + i`). Same as the
+/// `dsm-tools` Lua: `multiBuffer(10, 0x70 + #arg)`.
 #[cfg(feature = "dsm-fwd-prog")]
-pub const fn fwd_prog_trailer(cmd: &[u8; 8]) -> [u8; 7] {
-    [0x70 | 6, cmd[1], cmd[2], cmd[3], cmd[4], cmd[5], cmd[6]]
+pub fn fwd_prog_trailer(cmd: &fwd_prog::FpCommand) -> [u8; 7] {
+    let msg = cmd.msg();
+    let mut out = [0u8; 7];
+    out[0] = 0x70 | msg.len() as u8;
+    out[1..1 + msg.len()].copy_from_slice(msg);
+    out
 }
 
 #[cfg(feature = "dsm-fwd-prog")]
@@ -1017,7 +1049,7 @@ mod tests {
 
         // Send an action
         engine.send_action(1, 42);
-        assert_eq!(engine.tx_pending_cmd, Some([0x09, 0x20, 1, 0, 42, 0, 0, 0]));
+        assert_eq!(engine.tx_pending_cmd, Some(fwd_prog::FpCommand::new(&[0x20, 1, 0, 42])));
     }
 
     #[test]
@@ -1088,7 +1120,7 @@ mod tests {
         assert_eq!(engine.menu_id, 10);
         assert_eq!(engine.parent_menu_id, 5);
         assert_eq!(engine.line_count, 3);
-        assert_eq!(engine.tx_pending_cmd, Some([0x09, 0x11, 0, 10, 0, 0, 0, 0]));
+        assert_eq!(engine.tx_pending_cmd, Some(fwd_prog::FpCommand::new(&[0x11, 0, 10])));
 
         // 2. Menu Line (0x03): slot 0, line_id 1, editable=true, cur_val=50, text="AS3X Gain"
         let mut line_frame = [0u8; 16];
@@ -1130,7 +1162,7 @@ mod tests {
 
         // 4. Back navigation test
         engine.navigate_back();
-        assert_eq!(engine.tx_pending_cmd, Some([0x09, 0x11, 0, 5, 0, 0, 0, 0]));
+        assert_eq!(engine.tx_pending_cmd, Some(fwd_prog::FpCommand::new(&[0x11, 0, 5])));
         assert_eq!(engine.line_count, 0);
     }
 
@@ -1252,10 +1284,18 @@ mod tests {
     #[cfg(feature = "dsm-fwd-prog")]
     #[test]
     fn test_fwd_prog_trailer_rides_on_one_frame() {
-        // 0x70 | 6 data bytes, the 0x09 engine marker dropped
+        // 0x70 | the real data count, zero-filled to 7 bytes
         assert_eq!(
-            fwd_prog_trailer(&[0x09, 0x20, 1, 0, 42, 0, 0, 0]),
-            [0x76, 0x20, 1, 0, 42, 0, 0]
+            fwd_prog_trailer(&fwd_prog::FpCommand::new(&[0x20, 1, 0, 42])),
+            [0x74, 0x20, 1, 0, 42, 0, 0]
+        );
+        assert_eq!(
+            fwd_prog_trailer(&fwd_prog::FpCommand::new(&[0x11, 0x12, 0x34])),
+            [0x73, 0x11, 0x12, 0x34, 0, 0, 0]
+        );
+        assert_eq!(
+            fwd_prog_trailer(&fwd_prog::FpCommand::new(&[1, 2, 3, 4, 5, 6])),
+            [0x76, 1, 2, 3, 4, 5, 6]
         );
 
         set_enabled(false);
@@ -1275,7 +1315,7 @@ mod tests {
         assert_eq!(tx.len(), 1);
         assert_eq!(tx[0].len(), 27 + 7);
         assert_eq!(tx[0][0], 0x55);
-        assert_eq!(&tx[0][27..], &[0x76, 0x10, 0, 0, 0, 0, 0]);
+        assert_eq!(&tx[0][27..], &[0x71, 0x10, 0, 0, 0, 0, 0]);
         assert!(get_config_engine().tx_pending_cmd.is_none());
 
         *get_config_engine() = fwd_prog::DsmConfigEngine::new();
