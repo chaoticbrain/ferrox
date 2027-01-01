@@ -387,7 +387,8 @@ impl Qx7HalDescriptor for ZorroHal {
 pub struct Tx12Hal;
 
 impl Qx7HalDescriptor for Tx12Hal {
-    const STICK_INVERT: [bool; 4] = [true, false, false, true];
+    // Matches PocketHal / ZorroHal: RV=false, RH=true, LV=false, LH=true (fixes A/E inversion #90)
+    const STICK_INVERT: [bool; 4] = [false, true, false, true];
     const S1_INVERT: bool = false;
     const S2_INVERT: bool = true;
     const KEY_ENTER: PinDef = PinDef::new(Port::A, 10);
@@ -793,7 +794,8 @@ impl Qx7HalDescriptor for Qx7F2Hal {
 pub struct Tx12F2Hal;
 
 impl Qx7HalDescriptor for Tx12F2Hal {
-    const STICK_INVERT: [bool; 4] = [true, false, false, true];
+    // Matches PocketHal / ZorroHal: RV=false, RH=true, LV=false, LH=true (fixes A/E inversion #90)
+    const STICK_INVERT: [bool; 4] = [false, true, false, true];
     const S1_INVERT: bool = true;
     const S2_INVERT: bool = true;
     const LCD_VERT_INVERT: bool = true;
