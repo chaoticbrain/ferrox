@@ -99,6 +99,7 @@ Flight Dashboard  P1 … P5  (+ Touch Trim, + MultiSwitch pages, + F5J page)
      │   ├─ Protocol ───────────► PROTOCOL SETUP
      │   │                          ├─ [Configure Module] ─► CRSF DEVICES ─► CRSF CONFIG
      │   │                          ├─ [Forward Prog] ─────► DSM FORWARD PROG
+     │   │                          ├─ [VTX Setup] ────────► DSM VTX  (dsm-vtx)
      │   │                          ├─ Failsafe ───────────► FAILSAFE SETUP / CRSF FAILSAFE / DSM FAILSAFE
      │   │                          ├─ [ISRM / RX Tools] ──► ISRM / RX TOOLS ─► ACCESS REGISTER / BIND / RX SETTINGS  (rf-pxx2)
      │   │                          └─ [ACCESS RX Opts] / [FrSky Gyro Suite] / [HoTT RX Menu] ─► RX config tools  (rx-config)
@@ -1072,7 +1073,7 @@ Source: `menu/screens/setup.rs` → `update_rx_setup()`. Open it from
 ```
 
 Power levels are `100mW (HI)`, `10mW (MID)`, `1mW (LOW)`, and `100uW (TST)`. `Failsafe`
-shows `Hold >` or `Custom >` and opens [Failsafe Setup](#610-failsafe-setup). When no receiver
+shows `Hold >` or `Custom >` and opens [Failsafe Setup](#611-failsafe-setup). When no receiver
 is bound, the bind row reads `[Bind: 1-Way A3]`.
 
 ### 6.2 CRSF / ExpressLRS
@@ -1130,11 +1131,12 @@ up to 2.25M on STM32F0, 3.75M on an STM32F4 external 1-wire bay, and 5.25M other
 
 Some rows depend on the selected mode: `Sub:` appears only for modes with sub-protocols,
 `Ch. Mode:` and `Bind Opt:` only for modes with a D16 option, `DSM Tools:` only for DSM over
-MPM (`dsm-fwd-prog` feature), and the receiver tool rows only for supported modes
+MPM (`dsm-fwd-prog` feature), `[VTX Setup]  >` only for the `DSMX` / `DSM2` modes (`dsm-vtx`
+feature, opens [DSM VTX](#68-dsm-vtx-dsm-vtx-feature)), and the receiver tool rows only for supported modes
 (`rx-config` features): `FrSkyA` offers `[ACCESS RX Opts]` and `[FrSky Gyro Suite]`,
 `FrSkyX` / `FrSkyX2` offer `[FrSky Gyro Suite]`, and `HoTT` offers `[HoTT RX Menu]`.
 `Failsafe` shows `Hold >`, `Custom >`, `NoPulse >`, or `RX >` and opens
-[Failsafe Setup](#610-failsafe-setup).
+[Failsafe Setup](#611-failsafe-setup).
 
 ### 6.4 Spektrum DSM
 
@@ -1158,6 +1160,30 @@ MPM (`dsm-fwd-prog` feature), and the receiver tool rows only for supported mode
 ```
 
 `Power:` toggles between `NORMAL` and `RANGE TEST`.
+
+With `Bus: MPM 100k` and the `dsm-vtx` feature, a `[VTX Setup]` row follows `[Forward Prog]`
+and opens [DSM VTX](#68-dsm-vtx-dsm-vtx-feature). A native 125k module can't carry VTX
+commands, so the row is hidden on `Native 125k`:
+
+```
++--------------------------------+
+|         PROTOCOL SETUP         |
+|--------------------------------|
+| Proto:           SPEKTRUM DSM  |
+| Module:        External (Bay)  |
+| Mode:               DSMX 11ms  |
+| Bus:                 MPM 100k  |
+|. . . . . . . . . . . . . . . . |
+| RX Num:                    00  |
+| [Bind DSM Receiver]            |
+| Power:                 NORMAL  |
+| Failsafe:           RX/Bind >  |
+| [Forward Prog]                 |
+|>[VTX Setup]                 > <|
+|--------------------------------|
+|[OK] Open Config  [ESC] Exit    |
++--------------------------------+
+```
 
 ### 6.5 CRSF Devices (device discovery)
 
@@ -1279,7 +1305,76 @@ and links show `>`:
 Text-generator pages (receiver-drawn info screens) show 5 lines of 4x6 text with the
 footer `[UP/DN/OK] Nav  [ESC] Exit`.
 
-### 6.8 FrSky ISRM PXX2 (`rf-pxx2` feature)
+### 6.8 DSM VTX (`dsm-vtx` feature)
+
+Source: `menu/screens/dsm_vtx.rs`. Open it from **[VTX Setup]** in Protocol Setup, on
+Spektrum DSM over the MPM bus or on MPM `DSMX` / `DSM2`. It sets a video transmitter's band,
+channel, power, and mode, like Spektrum radios and the `DSM VTX` EdgeTX Lua script. It needs
+MULTI-Module firmware built with DSM and `DSM_VTX`, because older firmware ignores the command.
+
+The list shows 3 rows at a time. The line under the list shows the VTX's own settings from
+telemetry, or `VTX: no telemetry`:
+
+```
++--------------------------------+
+|            DSM VTX             |
+|--------------------------------|
+|>Band:                    Race <|
+| Channel:            1 5658MHz  |
+| Power:                1-25 mW  |
+|. . . . . . . . . . . . . . . . |
+| Mode:                    Race  |
+| [Send to VTX]                  |
+| VTX: no telemetry              |
+|--------------------------------|
+|[OK] Edit        [ESC] Back     |
++--------------------------------+
+```
+
+`OK` on a row starts editing, and `UP` / `DN` cycle the value:
+
+- `Band:` `Fatshark`, `Race`, `E`, `B`, or `A`
+- `Channel:` `1` to `8`, with the frequency for the band
+- `Power:` `1-25 mW`, `26-99 mW`, `100-299 mW`, `300-600 mW`, `601+ mW`, or `Inhibit`
+- `Mode:` `Race` or `Pit`
+
+The first VTX telemetry report fills the menu with the VTX's current settings. In this example
+the VTX reports Race band channel 4 at the lowest power, and the user is raising the power:
+
+```
++--------------------------------+
+|            DSM VTX             |
+|--------------------------------|
+| Channel:            4 5769MHz  |
+|>Power:           [100-299 mW] <|
+| Mode:                     Pit  |
+| VTX R4 5769 1-25 mW Race       |
+|--------------------------------|
+|[OK] Done   [UP/DN] Change      |
++--------------------------------+
+```
+
+Editing only changes the menu. Nothing goes to the VTX until **[Send to VTX]**. The MULTI-Module
+then sends the settings in 4 frames, 264 ms apart:
+
+```
++--------------------------------+
+|            DSM VTX             |
+|--------------------------------|
+| Power:             100-299 mW  |
+| Mode:                     Pit  |
+|>[Send to VTX]                 <|
+| Sent (4x, 264 ms apart)        |
+|--------------------------------|
+|[OK] Send        [ESC] Back     |
++--------------------------------+
+```
+
+The status line shows `Sending...` until the command goes out on a frame. If it hasn't gone
+out after 1 s, it shows `Not sent: is DSM RF on?`. `Sent (4x, 264 ms apart)` stays for 3 s,
+and then the line goes back to the VTX telemetry. `ESC` goes back to the `[VTX Setup]` row.
+
+### 6.9 FrSky ISRM PXX2 (`rf-pxx2` feature)
 
 Source: `menu/screens/setup.rs` → `update_rx_setup()`. Internal FrSky ISRM modules on
 supported STM32F4 radios.
@@ -1310,7 +1405,7 @@ supported STM32F4 radios.
 * Modes are `ACCESS 2.4G`, `ACCST D16`, `ACCST LR12`, and `ACCST D8`. ACCESS shows `Reg ID:`
   and `[Reg / Bind]`. ACCST modes show `Bind Opt:` and `[Bind ACCST]` instead.
 
-### 6.9 ISRM / RX Tools and ACCESS Screens (`rf-pxx2` feature)
+### 6.10 ISRM / RX Tools and ACCESS Screens (`rf-pxx2` feature)
 
 Source: `menu/screens/pxx2.rs`. Open it from **[ISRM / RX Tools]**.
 
@@ -1403,7 +1498,7 @@ The number of `Pin` rows follows the receiver. Pins map to `CH1`…`CH16` (`CH24
 SBUS-24), `S.Port`, `SBUS Out`, `FBUS`, or `SBUS In`. While reading, the screen shows
 `READING RX SETTINGS...`.
 
-### 6.10 Failsafe Setup
+### 6.11 Failsafe Setup
 
 Source: `menu/screens/setup.rs` → `update_failsafe_setup()`. Open it from the `Failsafe` row
 of Protocol Setup. AFHDS 2A, MPM / CC2500 and ISRM use the channel editor. In `Custom`
@@ -1492,7 +1587,7 @@ CRSF and DSM set failsafe on the receiver instead, so they open a short guide:
 MPM sub-protocols without over-the-air failsafe show `OTA failsafe is not supported for
 this sub-protocol. Set on RX/Bind.` with `[ESC] Back`.
 
-### 6.11 Receiver Config Tools (`rx-config` features)
+### 6.12 Receiver Config Tools (`rx-config` features)
 
 Source: `menu/screens/rx_config.rs` and `rx_config/`. Open them from the tool rows of the MPM
 (or ISRM) Protocol Setup. All tools share four view types.
