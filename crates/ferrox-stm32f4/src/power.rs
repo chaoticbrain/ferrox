@@ -47,12 +47,21 @@ impl<H: Qx7HalDescriptor> PowerDriver for Stm32f4PowerDriver<H> {
         H::INT_RF_PWR.set_low();
         H::EXT_RF_PWR.set_low();
 
+        // Wait for the user to release the power button before dropping PWR_ON (matches EdgeTX
+        // boardOff()): backlight/LED/RF are already off so the user knows to let go, and waiting
+        // prevents a BOR/POR during rail decay from seeing PWR_SWITCH still pressed and rebooting.
+        while H::PWR_SWITCH_PIN.is_low() {
+            crate::watchdog::feed();
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 20);
+        }
+
+        // Mask all interrupts before collapsing VDD so no SysTick/DMA/RF ISR runs during brownout
+        cortex_m::interrupt::disable();
+
         // Release soft-power latch (PA6 on X9 Lite/S, PD0 on Q X7/Pocket/Zorro/T-Lite)
         H::PWR_ON_PIN.set_low();
 
-        // Continuously feed IWDG while the user releases the power button (or bulk caps drain):
-        // if IWDG fires while VDD is still up, EdgeTX bootloader's pwrResetHandler() sees
-        // IWDGRSTF and immediately re-latches PWR_ON HIGH, rebooting the transmitter.
+        // Continuously feed IWDG while bulk caps drain so IWDG cannot reset into the bootloader
         loop {
             crate::watchdog::feed();
             cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 20);
