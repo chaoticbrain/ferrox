@@ -473,19 +473,33 @@ enum MpmExtOutbox {
 
 static mut EXT_OUTBOX: MpmExtOutbox = MpmExtOutbox::None;
 
+/// Whether a MULTI-Module with this `0x01` status can take an extended v1.3+ frame
+/// trailer: firmware 1.3 or later, and the buffer-full flag (`0x80`) clear. Before the
+/// first status packet (or on a simplex link) there is nothing to go on, so allow it.
+/// Shared by the MPM route and the dedicated DSM route (`dsm::update_link`).
+#[inline]
+pub const fn module_accepts_ext_trailer(
+    has_module_status: bool,
+    fw_ver: [u8; 4],
+    status_flags: u8,
+) -> bool {
+    if !has_module_status {
+        return true;
+    }
+    let ver_ok = fw_ver[0] > 1 || (fw_ver[0] == 1 && fw_ver[1] >= 3);
+    let buf_full = (status_flags & 0x80) != 0;
+    ver_ok && !buf_full
+}
+
 /// Returns `true` when the connected MULTI-Module can accept an extended v1.3+ frame trailer.
 #[inline]
 pub fn can_send_ext_trailer() -> bool {
     unsafe {
-        if MPM_TELEM.has_module_status {
-            let ver_ok = MPM_TELEM.fw_ver[0] > 1
-                || (MPM_TELEM.fw_ver[0] == 1 && MPM_TELEM.fw_ver[1] >= 3);
-            let buf_full = (MPM_TELEM.status_flags & 0x80) != 0;
-            ver_ok && !buf_full
-        } else {
-            // Allow transmission before first status packet arrives (or on simplex/test links)
-            true
-        }
+        module_accepts_ext_trailer(
+            MPM_TELEM.has_module_status,
+            MPM_TELEM.fw_ver,
+            MPM_TELEM.status_flags,
+        )
     }
 }
 

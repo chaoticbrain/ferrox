@@ -32,6 +32,8 @@ pub const TELEM_ID_FLIGHT_LOG: u8 = 0x7F;
 pub struct DsmTelemetry {
     pub connected: bool,
     pub has_module_status: bool,
+    /// Flags byte of the last MULTI `0x01` status packet (`0x80` = buffer full).
+    pub status_flags: u8,
     pub fw_ver: [u8; 4],
     pub fades_a: u16,
     pub fades_b: u16,
@@ -267,6 +269,7 @@ static mut MULTI_PARSER: MultiRxParser = MultiRxParser::new();
 static mut DSM_TELEMETRY: DsmTelemetry = DsmTelemetry {
     connected: false,
     has_module_status: false,
+    status_flags: 0,
     fw_ver: [0; 4],
     fades_a: 0,
     fades_b: 0,
@@ -568,7 +571,14 @@ pub fn update_link(
             if !binding {
                 let engine = get_config_engine();
                 engine.poll_tick(now_ms);
-                if let Some(cmd) = engine.tx_pending_cmd.take() {
+                // Old firmware, or the module's buffer is full: keep the command queued
+                // for a later frame. Taking it now would lose it.
+                let accepts = crate::rf::mpm::module_accepts_ext_trailer(
+                    DSM_TELEMETRY.has_module_status,
+                    DSM_TELEMETRY.fw_ver,
+                    DSM_TELEMETRY.status_flags,
+                );
+                if let Some(cmd) = engine.tx_pending_cmd.take_if(|_| accepts) {
                     let mut ext = [0u8; 27 + 7];
                     ext[..27].copy_from_slice(&frame);
                     ext[27..].copy_from_slice(&fwd_prog_trailer(&cmd));
@@ -599,6 +609,7 @@ pub fn poll_telemetry(now_ms: u32) {
                     // 0x01: MPM status packet (flags, fw_major, fw_minor, fw_rev, fw_patch)
                     0x01 if !payload.is_empty() => {
                         DSM_TELEMETRY.has_module_status = true;
+                        DSM_TELEMETRY.status_flags = payload[0];
                         if len >= 5 {
                             DSM_TELEMETRY.fw_ver =
                                 [payload[1], payload[2], payload[3], payload[4]];
@@ -1246,6 +1257,45 @@ mod tests {
         assert_eq!(tx[0].len(), 27 + 7);
         assert_eq!(tx[0][0], 0x55);
         assert_eq!(&tx[0][27..], &[0x76, 0x10, 0, 0, 0, 0, 0]);
+        assert!(get_config_engine().tx_pending_cmd.is_none());
+
+        *get_config_engine() = fwd_prog::DsmConfigEngine::new();
+        set_enabled(false);
+    }
+
+    #[cfg(feature = "dsm-fwd-prog")]
+    #[test]
+    fn test_fwd_prog_waits_while_module_cannot_take_trailer() {
+        let chs = [1500u16; NUM_CHANNELS];
+        // (status flags, firmware) the module reports: buffer full, then firmware 1.2
+        let mut now = 100_000u32;
+        for (flags, fw) in [(0x80u8, [1u8, 3, 4, 0]), (0x00, [1, 2, 9, 0])] {
+            now += 100_000;
+            set_enabled(false);
+            set_enabled(true);
+            set_bind_mode(false);
+            crate::uart::mock::clear();
+            crate::uart::mock::push_rx_bytes(&[b'M', b'P', 0x01, 5, flags, fw[0], fw[1], fw[2], fw[3]]);
+            poll_telemetry(now - 10);
+            let engine = get_config_engine();
+            *engine = fwd_prog::DsmConfigEngine::new();
+            engine.start();
+
+            update_link(now, &chs, DsmSubProtocol::Dsmx22, 0, false, false);
+
+            // Only the plain 27-byte frame goes out; the command stays queued.
+            let tx = crate::uart::mock::take_tx();
+            assert_eq!(tx.len(), 1);
+            assert_eq!(tx[0].len(), 27);
+            assert!(get_config_engine().tx_pending_cmd.is_some());
+        }
+
+        // Buffer clears on firmware 1.3: the queued command goes out on the next frame.
+        crate::uart::mock::push_rx_bytes(&[b'M', b'P', 0x01, 5, 0x00, 1, 3, 4, 0]);
+        poll_telemetry(now + 10);
+        update_link(now + 30, &chs, DsmSubProtocol::Dsmx22, 0, false, false);
+        let tx = crate::uart::mock::take_tx();
+        assert_eq!(tx[0].len(), 27 + 7);
         assert!(get_config_engine().tx_pending_cmd.is_none());
 
         *get_config_engine() = fwd_prog::DsmConfigEngine::new();
