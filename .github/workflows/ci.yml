@@ -32,6 +32,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}${{ steps.force.outputs.code }}
+      docs: ${{ steps.filter.outputs.docs }}
     steps:
       - name: Check changed paths on PR
         if: github.event_name == 'pull_request'
@@ -49,6 +50,10 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain*'
+            docs:
+              - 'README.md'
+              - 'docs/**'
+              - '.agents/skills/ui-guide/**'
 
       - name: Force full run on push or manual dispatch
         if: github.event_name != 'pull_request'
@@ -122,6 +127,19 @@ jobs:
       include-hex: false
       artifact-name: ${{ github.event_name == 'pull_request' && format('firmware-pr-{0}', github.event.pull_request.number) || format('firmware-run-{0}', github.run_id) }}
       retention-days: ${{ github.event_name == 'pull_request' && 7 || 1 }}
+
+  walkthrough:
+    name: UI Walkthrough Check
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check frame widths and walkthrough links
+        run: python3 .agents/skills/ui-guide/scripts/check.py
 
   check-and-build:
     name: Check, Clippy & Build
