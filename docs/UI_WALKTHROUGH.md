@@ -1260,6 +1260,23 @@ Source: `menu/screens/dsm.rs`.
 +--------------------------------+
 ```
 
+If the MULTI-Module reports firmware older than v1.3, it can't carry Forward
+Programming commands, so the screen says so instead of retrying forever:
+
+```
++--------------------------------+
+|        DSM FORWARD PROG        |
+|--------------------------------|
+|                                |
+| Not supported                  |
+|                                |
+| Needs MULTI firmware v1.3+     |
+|                                |
+|--------------------------------|
+|[OK] Retry   [ESC] Back         |
++--------------------------------+
+```
+
 After the receiver answers, its menu pages are shown. Editable lines show their value,
 and links show `>`:
 

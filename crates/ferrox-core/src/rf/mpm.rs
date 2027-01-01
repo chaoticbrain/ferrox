@@ -473,9 +473,16 @@ enum MpmExtOutbox {
 
 static mut EXT_OUTBOX: MpmExtOutbox = MpmExtOutbox::None;
 
+/// Whether a MULTI-Module's firmware knows extended v1.3+ frame trailers at all. Before
+/// the first `0x01` status packet (or on a simplex link) there is nothing to go on, so
+/// assume it does.
+#[inline]
+pub const fn module_fw_has_ext_trailer(has_module_status: bool, fw_ver: [u8; 4]) -> bool {
+    !has_module_status || fw_ver[0] > 1 || (fw_ver[0] == 1 && fw_ver[1] >= 3)
+}
+
 /// Whether a MULTI-Module with this `0x01` status can take an extended v1.3+ frame
-/// trailer: firmware 1.3 or later, and the buffer-full flag (`0x80`) clear. Before the
-/// first status packet (or on a simplex link) there is nothing to go on, so allow it.
+/// trailer right now: firmware 1.3 or later, and the buffer-full flag (`0x80`) clear.
 /// Shared by the MPM route and the dedicated DSM route (`dsm::update_link`).
 #[inline]
 pub const fn module_accepts_ext_trailer(
@@ -486,9 +493,8 @@ pub const fn module_accepts_ext_trailer(
     if !has_module_status {
         return true;
     }
-    let ver_ok = fw_ver[0] > 1 || (fw_ver[0] == 1 && fw_ver[1] >= 3);
     let buf_full = (status_flags & 0x80) != 0;
-    ver_ok && !buf_full
+    module_fw_has_ext_trailer(has_module_status, fw_ver) && !buf_full
 }
 
 /// Returns `true` when the connected MULTI-Module can accept an extended v1.3+ frame trailer.
@@ -713,18 +719,20 @@ pub fn update_link(
             );
             frame[..len].copy_from_slice(&base[..len]);
             // Forward Programming: hand a pending command to the one-shot trailer
-            // below, so it goes out in the same burst as this frame.
+            // below, so it goes out in the same burst as this frame. The engine ticks
+            // on every DSM frame so its retry and keep-alive timers keep running while
+            // the module is busy; only handing the command over waits for the module.
             #[cfg(feature = "dsm-fwd-prog")]
-            if spec.wire_id == MPM_PROTO_DSM
-                && len == 27
-                && !binding
-                && can_send_ext_trailer()
-                && is_ext_oneshot_idle()
-            {
+            if spec.wire_id == MPM_PROTO_DSM && len == 27 && !binding {
                 let engine = crate::dsm::get_config_engine();
+                if !module_fw_has_ext_trailer(MPM_TELEM.has_module_status, MPM_TELEM.fw_ver) {
+                    engine.mark_unsupported();
+                }
                 engine.poll_tick(now_ms);
-                if let Some(cmd) = engine.tx_pending_cmd.take() {
-                    queue_ext_oneshot(&crate::dsm::fwd_prog_trailer(&cmd));
+                if can_send_ext_trailer() && is_ext_oneshot_idle() {
+                    if let Some(cmd) = engine.tx_pending_cmd.take() {
+                        queue_ext_oneshot(&crate::dsm::fwd_prog_trailer(&cmd));
+                    }
                 }
             }
             if len == 27 {
@@ -1837,6 +1845,88 @@ mod tests {
         assert_eq!(&tx[0][27..], &[0x76, 0x20, 3, vh, vl, 0, 0]);
 
         *crate::dsm::get_config_engine() = crate::dsm::fwd_prog::DsmConfigEngine::new();
+        set_enabled(false);
+    }
+
+    #[cfg(feature = "dsm-fwd-prog")]
+    fn dsmx_update(now_ms: u32) {
+        let chs = [1500u16; NUM_CHANNELS];
+        let fs_chs = [crate::storage::FAILSAFE_CH_HOLD; crate::storage::NUM_FAILSAFE_CHANNELS];
+        let dsmx = MpmProtocol::from_u8(8).spec();
+        update_link(
+            now_ms,
+            &chs,
+            dsmx,
+            0,
+            0,
+            0,
+            false,
+            false,
+            0,
+            crate::storage::FAILSAFE_MODE_HOLD,
+            &fs_chs,
+        );
+    }
+
+    #[cfg(feature = "dsm-fwd-prog")]
+    #[test]
+    fn test_mpm_dsm_forward_prog_keeps_ticking_while_buffer_full() {
+        use crate::dsm::fwd_prog::{DsmConfigEngine, DsmConfigMode};
+        set_enabled(false);
+        set_enabled(true);
+        clear_ext_outbox();
+        crate::uart::mock::clear();
+        unsafe {
+            MPM_TELEM.has_module_status = true;
+            MPM_TELEM.fw_ver = [1, 3, 4, 0];
+            MPM_TELEM.status_flags = 0x80; // buffer full
+        }
+        let engine = crate::dsm::get_config_engine();
+        *engine = DsmConfigEngine::new();
+        engine.mode = DsmConfigMode::ForwardProgMenu;
+        engine.last_activity_ms = 300_000;
+
+        // 1000 ms on, the keep-alive is due: the engine must queue it even though
+        // the module can't take it yet.
+        dsmx_update(301_000);
+        let tx = crate::uart::mock::take_tx();
+        assert_eq!(tx[0].len(), 27);
+        assert!(crate::dsm::get_config_engine().tx_pending_cmd.is_some());
+
+        // Buffer clears: the keep-alive goes out on the next frame.
+        unsafe { MPM_TELEM.status_flags = 0 };
+        dsmx_update(301_020);
+        let tx = crate::uart::mock::take_tx();
+        assert_eq!(tx[0].len(), 27 + 7);
+        assert_eq!(tx[0][28], 0x00); // keep-alive request
+
+        *crate::dsm::get_config_engine() = DsmConfigEngine::new();
+        set_enabled(false);
+    }
+
+    #[cfg(feature = "dsm-fwd-prog")]
+    #[test]
+    fn test_mpm_dsm_forward_prog_unsupported_on_old_firmware() {
+        use crate::dsm::fwd_prog::{DsmConfigEngine, DsmConfigMode};
+        set_enabled(false);
+        set_enabled(true);
+        clear_ext_outbox();
+        crate::uart::mock::clear();
+        unsafe {
+            MPM_TELEM.has_module_status = true;
+            MPM_TELEM.fw_ver = [1, 2, 9, 0];
+        }
+        let engine = crate::dsm::get_config_engine();
+        *engine = DsmConfigEngine::new();
+        engine.start();
+
+        dsmx_update(400_000);
+        let engine = crate::dsm::get_config_engine();
+        assert_eq!(engine.mode, DsmConfigMode::Unsupported);
+        assert!(engine.tx_pending_cmd.is_none());
+        assert_eq!(crate::uart::mock::take_tx()[0].len(), 27);
+
+        *crate::dsm::get_config_engine() = DsmConfigEngine::new();
         set_enabled(false);
     }
 

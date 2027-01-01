@@ -570,6 +570,12 @@ pub fn update_link(
             #[cfg(feature = "dsm-fwd-prog")]
             if !binding {
                 let engine = get_config_engine();
+                if !crate::rf::mpm::module_fw_has_ext_trailer(
+                    DSM_TELEMETRY.has_module_status,
+                    DSM_TELEMETRY.fw_ver,
+                ) {
+                    engine.mark_unsupported();
+                }
                 engine.poll_tick(now_ms);
                 // Old firmware, or the module's buffer is full: keep the command queued
                 // for a later frame. Taking it now would lose it.
@@ -668,6 +674,9 @@ pub mod fwd_prog {
         Connecting,
         ForwardProgMenu,
         TextGenScreen,
+        /// The MULTI-Module's firmware is older than 1.3 and can't carry Forward
+        /// Programming commands (they ride on the v1.3+ frame trailer).
+        Unsupported,
     }
 
     #[derive(Copy, Clone, Debug)]
@@ -758,6 +767,16 @@ pub mod fwd_prog {
             self.tx_pending_cmd = Some([0x09, 0x11, mh, ml, 0x00, 0x00, 0x00, 0x00]);
             self.line_count = 0;
             self.next_line_req = 0;
+        }
+
+        /// Give up on a handshake the module can't carry (firmware older than 1.3).
+        /// Only a handshake still `Connecting` is stopped; firmware doesn't change
+        /// mid-session, so a session that got further is left alone.
+        pub fn mark_unsupported(&mut self) {
+            if self.mode == DsmConfigMode::Connecting {
+                self.mode = DsmConfigMode::Unsupported;
+                self.tx_pending_cmd = None;
+            }
         }
 
         /// Exit Forward Programming mode.
@@ -1267,9 +1286,10 @@ mod tests {
     #[test]
     fn test_fwd_prog_waits_while_module_cannot_take_trailer() {
         let chs = [1500u16; NUM_CHANNELS];
-        // (status flags, firmware) the module reports: buffer full, then firmware 1.2
+        // (status flags, firmware, command still queued?) the module reports:
+        // firmware 1.2 gives up on the handshake, a full buffer holds the command.
         let mut now = 100_000u32;
-        for (flags, fw) in [(0x80u8, [1u8, 3, 4, 0]), (0x00, [1, 2, 9, 0])] {
+        for (flags, fw, queued) in [(0x00u8, [1u8, 2, 9, 0], false), (0x80, [1, 3, 4, 0], true)] {
             now += 100_000;
             set_enabled(false);
             set_enabled(true);
@@ -1283,11 +1303,18 @@ mod tests {
 
             update_link(now, &chs, DsmSubProtocol::Dsmx22, 0, false, false);
 
-            // Only the plain 27-byte frame goes out; the command stays queued.
+            // Only the plain 27-byte frame goes out.
             let tx = crate::uart::mock::take_tx();
             assert_eq!(tx.len(), 1);
             assert_eq!(tx[0].len(), 27);
-            assert!(get_config_engine().tx_pending_cmd.is_some());
+            let engine = get_config_engine();
+            assert_eq!(engine.tx_pending_cmd.is_some(), queued);
+            let expected_mode = if queued {
+                fwd_prog::DsmConfigMode::Connecting
+            } else {
+                fwd_prog::DsmConfigMode::Unsupported
+            };
+            assert_eq!(engine.mode, expected_mode);
         }
 
         // Buffer clears on firmware 1.3: the queued command goes out on the next frame.
