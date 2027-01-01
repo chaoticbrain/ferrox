@@ -47,15 +47,26 @@ impl<H: Qx7HalDescriptor> PowerDriver for Stm32f4PowerDriver<H> {
         H::INT_RF_PWR.set_low();
         H::EXT_RF_PWR.set_low();
 
-        // Wait for the user to release the power button before dropping PWR_ON (matches EdgeTX
-        // boardOff()): backlight/LED/RF are already off so the user knows to let go, and waiting
-        // prevents a BOR/POR during rail decay from seeing PWR_SWITCH still pressed and rebooting.
-        while H::PWR_SWITCH_PIN.is_low() {
+        // Wait for the user to release the power button and require 150 ms of continuous
+        // released state (tactile switch debounce) before dropping PWR_ON. Backlight/LED/RF
+        // are already off so the user knows to let go; debouncing prevents a release bounce
+        // during rail decay from triggering a brownout reset into the bootloader.
+        let mut released_ms = 0u16;
+        while released_ms < 150 {
             crate::watchdog::feed();
-            cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 20);
+            if H::PWR_SWITCH_PIN.is_low() {
+                released_ms = 0;
+            } else {
+                released_ms = released_ms.saturating_add(10);
+            }
+            cortex_m::asm::delay(crate::chip::CYCLES_PER_MS * 10);
         }
 
-        // Mask all interrupts before collapsing VDD so no SysTick/DMA/RF ISR runs during brownout
+        // Stop SysTick and mask all interrupts before collapsing VDD (matches EdgeTX boardOff())
+        unsafe {
+            let syst = &*cortex_m::peripheral::SYST::PTR;
+            syst.csr.write(0);
+        }
         cortex_m::interrupt::disable();
 
         // Release soft-power latch (PA6 on X9 Lite/S, PD0 on Q X7/Pocket/Zorro/T-Lite)

@@ -149,7 +149,9 @@ impl PowerManager {
 
     /// Return the shutdown hold progress as a percentage (0..100) for UI display.
     pub fn shutdown_progress_pct(&self) -> u8 {
-        if !self.boot_release_detected {
+        if self.is_shutting_down {
+            100
+        } else if !self.boot_release_detected {
             0
         } else {
             ((self.hold_duration_ms as u32 * 100) / (SHUTDOWN_HOLD_MS as u32)).min(100) as u8
@@ -165,8 +167,11 @@ impl PowerManager {
         shutdown_ok: bool,
         guard_reasons: u8,
     ) {
+        // Finalize shutdown on the frame after `is_shutting_down` was set so the
+        // 100% full progress bar is rendered and flushed to the LCD before power-off.
         if self.is_shutting_down {
-            return;
+            storage::save_storage(storage);
+            power_off();
         }
 
         let pressed = is_power_button_pressed();
@@ -212,11 +217,10 @@ impl PowerManager {
         }
 
         // Either shutdown was allowed on the first hold, or this is a fresh
-        // confirmation hold after release.
+        // confirmation hold after release. Mark shutting down now so the UI draws
+        // a 100% full bar on this frame, then save and power off on the next tick.
         self.is_shutting_down = true;
         buzzer.play_tone_pattern(1800, 80, 40, 2);
-        storage::save_storage(storage);
-        power_off();
     }
 }
 
