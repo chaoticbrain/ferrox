@@ -50,6 +50,8 @@ font is drawn at its normal string length, so the proportions are close but not 
 | `[#]` | Battery glyph |
 | `^` `-` `v` | Switch position glyph (up, middle, down) |
 | `\|. . . . .\|` | Scroll fold. Rows above it are visible when the screen opens; rows below it are reached by scrolling. |
+| `####TEXT####` | Inverted banner or title bar (for example the F5J touchdown banner or HoTT title) |
+| Seven-segment digits | Large fonts (`8x12`, `11x19`, `12x20`) |
 
 **Standard screen structure (menus):**
 

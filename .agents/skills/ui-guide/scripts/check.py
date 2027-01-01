@@ -39,7 +39,7 @@ def frame_ok(line):
 
 def main():
     problems = []
-    wt = WT.read_text()
+    wt = WT.read_text(encoding="utf-8")
 
     in_block = False
     for n, line in enumerate(wt.splitlines(), 1):
@@ -54,7 +54,7 @@ def main():
         problems.append(f"UI_WALKTHROUGH.md: broken internal link #{a}")
 
     for doc in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]:
-        text = doc.read_text()
+        text = doc.read_text(encoding="utf-8")
         for a in sorted(set(re.findall(r"UI_WALKTHROUGH\.md#([\w-]+)", text)) - wt_anchors):
             problems.append(f"{doc.relative_to(ROOT)}: broken link UI_WALKTHROUGH.md#{a}")
 
